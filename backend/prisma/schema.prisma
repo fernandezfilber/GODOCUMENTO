@@ -1,0 +1,385 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+}
+
+enum ContractStatus {
+  DRAFT
+  PENDING_SIGNATURE
+  SIGNED
+  EXPIRED
+  ARCHIVED
+}
+
+enum SignatureMethod {
+  DRAW
+  UPLOAD
+  AUTO
+}
+
+enum SignatureLegalType {
+  SIMPLE_ELECTRONIC
+}
+
+enum FileFolder {
+  CONTRACTS
+  CONVERTED
+  SIGNATURES
+  OTHER
+}
+
+enum ConversionTool {
+  PDF_TO_WORD
+  PDF_TO_EXCEL
+  PDF_TO_PPT
+  WORD_TO_PDF
+  IMAGE_TO_PDF
+  MERGE_PDF
+  SPLIT_PDF
+  COMPRESS_PDF
+  PROTECT_PDF
+  UNLOCK_PDF
+  OCR_PDF
+}
+
+enum JobStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id                  String     @id @default(cuid())
+  email               String     @unique @db.VarChar(255)
+  passwordHash        String?    @db.VarChar(255)
+  fullName            String     @db.VarChar(150)
+  avatarUrl           String?    @db.VarChar(500)
+  emailVerifiedAt     DateTime?
+  googleSub           String?    @unique @db.VarChar(128)
+  googleEmail         String?    @db.VarChar(255)
+  googleVerified      Boolean    @default(false)
+  role                UserRole   @default(USER)
+  status              UserStatus @default(ACTIVE)
+  tokenVersion        Int        @default(1)
+  failedLoginAttempts Int        @default(0)
+  lockedUntil         DateTime?
+  lastLoginAt         DateTime?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  userDevices     UserDevice[]
+  refreshSessions RefreshSession[]
+  subscription    Subscription?
+  usagePeriods    UsagePeriod[]
+  company         Company?
+  contracts       Contract[]
+  signatures      SignatureRecord[]
+  documentFiles   DocumentFile[]
+  conversionJobs  ConversionJob[]
+  auditLogs       AuditLog[]
+
+  @@index([email])
+  @@index([status])
+}
+
+model Device {
+  id                String   @id @default(cuid())
+  deviceTokenHash   String   @unique @db.Char(64)
+  fingerprintHash   String   @db.Char(64)
+  userAgent         String   @db.VarChar(512)
+  platform          String?  @db.VarChar(100)
+  browser           String?  @db.VarChar(100)
+  os                String?  @db.VarChar(100)
+  ipHash            String   @db.Char(64)
+  isBlocked         Boolean  @default(false)
+  riskScore         Int      @default(0)
+  freeAccountsCount Int      @default(0)
+  lastSeenAt        DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  userDevices     UserDevice[]
+  refreshSessions RefreshSession[]
+  contracts       Contract[]
+  signatures      SignatureRecord[]
+  documentFiles   DocumentFile[]
+  conversionJobs  ConversionJob[]
+  auditLogs       AuditLog[]
+
+  @@index([fingerprintHash])
+  @@index([isBlocked])
+}
+
+model UserDevice {
+  id          String    @id @default(cuid())
+  userId      String
+  deviceId    String
+  deviceLabel String    @db.VarChar(150)
+  trusted     Boolean   @default(true)
+  verifiedAt  DateTime?
+  lastSeenAt  DateTime  @default(now())
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@index([userId, revokedAt])
+}
+
+model RefreshSession {
+  id            String    @id @default(cuid())
+  userId        String
+  deviceId      String
+  familyId      String    @db.VarChar(64)
+  tokenHash     String    @unique @db.Char(64)
+  jti           String    @unique @db.VarChar(64)
+  expiresAt     DateTime
+  rotatedAt     DateTime?
+  revokedAt     DateTime?
+  revokedReason String?   @db.VarChar(150)
+  ipAddress     String    @db.VarChar(64)
+  userAgent     String    @db.VarChar(512)
+  createdAt     DateTime  @default(now())
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+model Plan {
+  id                     String   @id @default(cuid())
+  code                   String   @unique @db.VarChar(32)
+  name                   String   @db.VarChar(80)
+  pricePen               Decimal  @db.Decimal(10, 2)
+  maxContractsPerMonth   Int
+  maxConversionsPerMonth Int
+  maxStorageBytes        BigInt
+  hasWatermark           Boolean  @default(true)
+  customBranding         Boolean  @default(false)
+  electronicSignature    Boolean  @default(true)
+  isPopular              Boolean  @default(false)
+  isActive               Boolean  @default(true)
+  createdAt              DateTime @default(now())
+
+  subscriptions Subscription[]
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  planId             String
+  status             SubscriptionStatus @default(ACTIVE)
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  plan Plan @relation(fields: [planId], references: [id])
+
+  @@index([planId])
+}
+
+model UsagePeriod {
+  id                 String   @id @default(cuid())
+  userId             String
+  periodKey          String   @db.VarChar(7) // YYYY-MM
+  contractsGenerated Int      @default(0)
+  conversionsRun     Int      @default(0)
+  storageUsedBytes   BigInt   @default(0)
+  updatedAt          DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, periodKey])
+}
+
+model Company {
+  id                 String   @id @default(cuid())
+  userId             String   @unique
+  businessName       String   @db.VarChar(200)
+  tradeName          String?  @db.VarChar(200)
+  ruc                String   @db.VarChar(20)
+  address            String?  @db.VarChar(255)
+  phone              String?  @db.VarChar(40)
+  email              String?  @db.VarChar(255)
+  logoUrl            String?  @db.VarChar(500)
+  primaryColor       String   @default("#1D4ED8") @db.VarChar(20)
+  representativeName String?  @db.VarChar(150)
+  representativeDoc  String?  @db.VarChar(30)
+  numberingPrefix    String   @default("GD") @db.VarChar(16)
+  nextSequence       Int      @default(1)
+  city               String   @default("Lima") @db.VarChar(100)
+  currency           String   @default("PEN") @db.VarChar(8)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contracts Contract[]
+}
+
+model ContractTemplate {
+  id                 String   @id @default(cuid())
+  code               String   @unique @db.VarChar(64)
+  name               String   @db.VarChar(150)
+  description        String   @db.VarChar(500)
+  category           String   @db.VarChar(80)
+  defaultClausesJson Json
+  requiredFieldsJson Json
+  isPremium          Boolean  @default(false)
+  isActive           Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  contracts Contract[]
+}
+
+model Contract {
+  id                 String         @id @default(cuid())
+  userId             String
+  companyId          String
+  templateId         String?
+  deviceId           String
+  contractNumber     String         @db.VarChar(40)
+  title              String         @db.VarChar(200)
+  clientName         String         @db.VarChar(160)
+  clientDocType      String         @default("DNI") @db.VarChar(16)
+  clientDocNumber    String         @db.VarChar(30)
+  clientEmail        String         @db.VarChar(255)
+  serviceType        String         @db.VarChar(160)
+  serviceDescription String         @db.Text
+  amount             Decimal        @db.Decimal(12, 2)
+  currency           String         @default("PEN") @db.VarChar(8)
+  durationMonths     Int            @default(12)
+  status             ContractStatus @default(DRAFT)
+  dataJson           Json
+  clausesJson        Json
+  pdfStorageKey      String?        @db.VarChar(500)
+  idempotencyKey     String         @db.VarChar(100)
+  generationHash     String         @db.Char(64)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  user          User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  template      ContractTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  device        Device            @relation(fields: [deviceId], references: [id])
+  signatures    SignatureRecord[]
+  documentFiles DocumentFile[]
+
+  @@unique([userId, idempotencyKey])
+  @@unique([companyId, contractNumber])
+  @@index([userId, status, createdAt])
+  @@index([clientName])
+}
+
+model SignatureRecord {
+  id                 String             @id @default(cuid())
+  contractId         String
+  userId             String
+  deviceId           String
+  signerName         String             @db.VarChar(160)
+  signerDoc          String?            @db.VarChar(40)
+  signerEmail        String?            @db.VarChar(255)
+  method             SignatureMethod
+  signatureType      SignatureLegalType @default(SIMPLE_ELECTRONIC)
+  signatureImageData String?            @db.LongText
+  evidenceHash       String             @db.Char(64)
+  ipAddress          String             @db.VarChar(64)
+  userAgent          String             @db.VarChar(512)
+  signedAt           DateTime           @default(now())
+
+  contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device   Device   @relation(fields: [deviceId], references: [id])
+
+  @@index([contractId])
+  @@index([userId])
+}
+
+model DocumentFile {
+  id         String     @id @default(cuid())
+  userId     String
+  contractId String?
+  deviceId   String
+  folder     FileFolder @default(OTHER)
+  fileName   String     @db.VarChar(255)
+  mimeType   String     @db.VarChar(120)
+  sizeBytes  BigInt
+  storageKey String     @db.VarChar(500)
+  sha256Hash String     @db.Char(64)
+  createdAt  DateTime   @default(now())
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contract Contract? @relation(fields: [contractId], references: [id], onDelete: SetNull)
+  device   Device    @relation(fields: [deviceId], references: [id])
+
+  @@index([userId, folder, createdAt])
+}
+
+model ConversionJob {
+  id             String         @id @default(cuid())
+  userId         String
+  deviceId       String
+  tool           ConversionTool
+  status         JobStatus      @default(COMPLETED)
+  inputFileName  String         @db.VarChar(255)
+  outputFileName String?        @db.VarChar(255)
+  inputSizeBytes BigInt         @default(0)
+  idempotencyKey String         @db.VarChar(100)
+  errorMessage   String?        @db.VarChar(500)
+  createdAt      DateTime       @default(now())
+  completedAt    DateTime?
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device Device @relation(fields: [deviceId], references: [id])
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  deviceId     String?
+  action       String   @db.VarChar(80)
+  resourceType String?  @db.VarChar(60)
+  resourceId   String?  @db.VarChar(80)
+  ipAddress    String   @db.VarChar(64)
+  userAgent    String   @db.VarChar(512)
+  metadataJson Json?
+  createdAt    DateTime @default(now())
+
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  device Device? @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([deviceId, createdAt])
+  @@index([action, createdAt])
+}

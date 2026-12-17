@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Builds & caches
+.next/
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# Env files
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+
+# Logs & uploads
+*.log
+npm-debug.log*
+backend/uploads/
+backend/storage/
+
+# OS
+.DS_Store
+Thumbs.db
