@@ -8,6 +8,7 @@ import { BrandLogo } from "@/components/AppShell";
 import { GoogleAuthButton } from "@/components/GoogleAuthButton";
 import { useAuth } from "@/context/AuthContext";
 import { apiFetch, ApiError } from "@/lib/api";
+import { getSafeAuthRedirect } from "@/lib/authRedirect";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -35,7 +36,7 @@ export default function RegisterPage() {
         body: JSON.stringify({ fullName, email, password }),
       });
       await refreshSession();
-      router.push("/");
+      router.push(getSafeAuthRedirect());
     } catch (err) {
       setError(
         err instanceof ApiError

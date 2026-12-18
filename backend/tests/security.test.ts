@@ -63,6 +63,8 @@ describe("goDocumento Security Primitives", () => {
   });
 
   it("calculates the agreed annual discount and calendar subscription periods", () => {
+    expect(calculatePrice(4.9, "ANNUAL")).toBe(47.04);
+    expect(calculatePrice(9.9, "ANNUAL")).toBe(95.04);
     expect(calculatePrice(19.9, "ANNUAL")).toBe(191.04);
     expect(addBillingPeriod(new Date("2024-01-31T12:00:00.000Z"), "MONTHLY").toISOString()).toBe(
       "2024-02-29T12:00:00.000Z"

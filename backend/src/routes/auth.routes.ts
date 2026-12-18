@@ -13,6 +13,7 @@ import { redis, revokeSessionInCache } from "../lib/redis";
 import { requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
 import { recordAuditLog } from "../services/audit";
+import { getCompanyAccess, hasActiveEnterprisePlan } from "../services/companyAccess";
 import {
   clearAuthCookies,
   createDeviceBoundSession,
@@ -640,6 +641,21 @@ router.get("/me", requireAuth, async (req, res) => {
     return;
   }
 
+  const companyAccess = await getCompanyAccess(userId);
+  const effectiveCompanyPlan =
+    companyAccess?.subscription?.plan ?? user.subscription?.plan ?? null;
+  const contractUsage =
+    companyAccess && companyAccess.ownerId !== userId
+      ? await prisma.usagePeriod.findUnique({
+          where: {
+            userId_periodKey: {
+              userId: companyAccess.ownerId,
+              periodKey,
+            },
+          },
+        })
+      : usage;
+
   res.json({
     user: {
       id: user.id,
@@ -669,13 +685,34 @@ router.get("/me", requireAuth, async (req, res) => {
           hasWatermark: user.subscription.plan.hasWatermark,
         }
       : null,
+    contractPlan: effectiveCompanyPlan
+      ? {
+          code: effectiveCompanyPlan.code,
+          name: effectiveCompanyPlan.name,
+          pricePen: Number(effectiveCompanyPlan.pricePen),
+          maxContractsPerMonth: effectiveCompanyPlan.maxContractsPerMonth,
+          maxConversionsPerMonth: effectiveCompanyPlan.maxConversionsPerMonth,
+          maxStorageBytes: Number(effectiveCompanyPlan.maxStorageBytes),
+          hasWatermark: effectiveCompanyPlan.hasWatermark,
+        }
+      : null,
     usage: {
       periodKey,
-      contractsGenerated: usage?.contractsGenerated ?? 0,
+      contractsGenerated: contractUsage?.contractsGenerated ?? 0,
       conversionsRun: usage?.conversionsRun ?? 0,
       storageUsedBytes: Number(usage?.storageUsedBytes ?? 0),
     },
-    company: user.company,
+    company: companyAccess?.company ?? user.company,
+    companyPlan: effectiveCompanyPlan
+      ? {
+          code: effectiveCompanyPlan.code,
+          maxStorageBytes: Number(effectiveCompanyPlan.maxStorageBytes),
+        }
+      : null,
+    companyRole: companyAccess?.role ?? null,
+    canManageTeam:
+      companyAccess?.role === "OWNER" &&
+      hasActiveEnterprisePlan(companyAccess.subscription),
   });
 });
 

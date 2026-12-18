@@ -47,8 +47,8 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     id: "2",
     code: "PERSONAL",
     name: "Personal",
-    pricePen: 19.9,
-    annualPricePen: 191.04,
+    pricePen: 4.9,
+    annualPricePen: 47.04,
     maxContractsPerMonth: 30,
     maxConversionsPerMonth: 50,
     maxStorageBytes: 2 * 1024 * 1024 * 1024,
@@ -60,8 +60,8 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     id: "3",
     code: "PRO",
     name: "Profesional",
-    pricePen: 39.9,
-    annualPricePen: 383.04,
+    pricePen: 9.9,
+    annualPricePen: 95.04,
     maxContractsPerMonth: 150,
     maxConversionsPerMonth: 200,
     maxStorageBytes: 10 * 1024 * 1024 * 1024,
@@ -73,8 +73,8 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     id: "4",
     code: "ENTERPRISE",
     name: "Empresa",
-    pricePen: 79.9,
-    annualPricePen: 767.04,
+    pricePen: 19.9,
+    annualPricePen: 191.04,
     maxContractsPerMonth: 1000,
     maxConversionsPerMonth: 1000,
     maxStorageBytes: 50 * 1024 * 1024 * 1024,
@@ -86,7 +86,15 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
 
 export default function PlansPage() {
   const router = useRouter();
-  const { plan: activePlan, isAuthenticated, isLoading, refreshSession, user } = useAuth();
+  const {
+    plan: activePlan,
+    contractPlan,
+    companyRole,
+    isAuthenticated,
+    isLoading,
+    refreshSession,
+    user,
+  } = useAuth();
   const [plans, setPlans] = useState<PlanCatalogItem[]>(FALLBACK_PLANS);
   const [billingPeriod, setBillingPeriod] = useState<"MONTHLY" | "ANNUAL">("MONTHLY");
   const [message, setMessage] = useState<string | null>(null);
@@ -185,6 +193,10 @@ export default function PlansPage() {
   }, [isAuthenticated, isLoading, refreshSession]);
 
   const handleSelectPlan = async (planCode: string) => {
+    if (companyRole === "MEMBER") {
+      setMessage("El plan del equipo lo administra el propietario de la empresa.");
+      return;
+    }
     if (!isAuthenticated) {
       router.push("/login");
       return;
@@ -283,6 +295,8 @@ export default function PlansPage() {
         status: string | null;
         providerStatus: string;
         amount: number;
+        expectedAmount: number;
+        netReceivedAmount?: number;
         currency: string;
       }>("/plans/payments/confirm-by-id", {
         method: "POST",
@@ -295,7 +309,11 @@ export default function PlansPage() {
         await refreshSession();
       } else if (result.providerStatus === "approved" && result.status === "REJECTED") {
         setMessage(
-          `El pago fue aprobado, pero el monto o la moneda no coincide con la compra registrada (${result.amount.toFixed(2)} ${result.currency}). No se modificó el plan; contacta soporte.`
+          `Mercado Pago confirma un cobro de S/ ${result.amount.toFixed(2)} ${result.currency}${
+            result.netReceivedAmount !== undefined
+              ? ` (S/ ${result.netReceivedAmount.toFixed(2)} netos después de comisión)`
+              : ""
+          }, pero no coincide con el importe bruto registrado (${result.expectedAmount.toFixed(2)} PEN). No se modificó el plan; contacta soporte.`
         );
       } else {
         setMessage(
@@ -333,7 +351,7 @@ export default function PlansPage() {
           {error}
         </div>
       )}
-      {isAuthenticated && activePlan?.code === "FREE" && (
+      {isAuthenticated && companyRole !== "MEMBER" && activePlan?.code === "FREE" && (
         <div className="space-y-3">
           <button
             type="button"
@@ -369,6 +387,11 @@ export default function PlansPage() {
           </p>
         </div>
       )}
+      {isAuthenticated && companyRole === "MEMBER" && (
+        <div className="rounded-2xl bg-sky-50 px-4 py-3 text-sm font-semibold text-sky-800">
+          Perteneces a un equipo Empresa. El propietario administra el plan y los pagos.
+        </div>
+      )}
 
       <div className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:justify-between">
         <span className="text-sm font-bold text-slate-800">Elige tu periodo</span>
@@ -396,7 +419,9 @@ export default function PlansPage() {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map((p) => {
-          const isCurrent = activePlan?.code === p.code;
+          const currentPlanCode =
+            companyRole === "MEMBER" ? contractPlan?.code : activePlan?.code;
+          const isCurrent = currentPlanCode === p.code;
           const storageLabel =
             p.maxStorageBytes === 0
               ? "Sin almacenamiento"
@@ -434,6 +459,11 @@ export default function PlansPage() {
                       Sin biblioteca: las conversiones se descargan durante 24 horas.
                     </p>
                   )}
+                  {p.code === "ENTERPRISE" && (
+                    <p className="text-xs font-semibold text-brand-700">
+                      Equipo ilimitado con empresa y contratos compartidos.
+                    </p>
+                  )}
                 </div>
 
                 <ul className="space-y-2 text-xs text-slate-700">
@@ -458,7 +488,7 @@ export default function PlansPage() {
 
               <button
                 type="button"
-                disabled={isCurrent || switching === p.code}
+                disabled={companyRole === "MEMBER" || isCurrent || switching === p.code}
                 onClick={() => handleSelectPlan(p.code)}
                 className={`mt-5 w-full rounded-2xl py-3 text-sm font-bold transition ${
                   isCurrent

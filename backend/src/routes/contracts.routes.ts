@@ -21,6 +21,7 @@ import {
   SIGNING_INVITE_TTL_MS,
 } from "../services/signingInvites";
 import { incrementUsageBelowLimit } from "../services/usageQuota";
+import { getCompanyAccess } from "../services/companyAccess";
 
 const router = Router();
 
@@ -110,9 +111,12 @@ async function createSigningInvite(contract: {
   };
 }
 
-async function regenerateContractPdf(contractId: string, userId: string): Promise<string> {
+async function regenerateContractPdf(
+  contractId: string,
+  companyId: string
+): Promise<string> {
   const contract = await prisma.contract.findFirst({
-    where: { id: contractId, userId },
+    where: { id: contractId, companyId },
     include: {
       company: true,
       signatures: { orderBy: { signedAt: "asc" } },
@@ -138,7 +142,7 @@ async function regenerateContractPdf(contractId: string, userId: string): Promis
   }
 
   const subscription = await prisma.subscription.findUnique({
-    where: { userId },
+    where: { userId: contract.company.userId },
     include: { plan: true },
   });
   const pdfFileName =
@@ -187,6 +191,11 @@ async function regenerateContractPdf(contractId: string, userId: string): Promis
   return path.resolve(env.STORAGE_DIR, "pdfs", pdfFileName);
 }
 
+async function getContractScope(userId: string): Promise<{ companyId: string } | { userId: string }> {
+  const access = await getCompanyAccess(userId);
+  return access ? { companyId: access.company.id } : { userId };
+}
+
 router.get("/templates", async (_req, res) => {
   const templates = await prisma.contractTemplate.findMany({
     where: { isActive: true },
@@ -206,11 +215,12 @@ router.post("/generation-ticket", requireAuth, genLimiter, async (req, res) => {
 });
 
 router.get("/", requireAuth, async (req, res) => {
+  const scope = await getContractScope(req.auth!.userId);
   const search = typeof req.query.q === "string" ? req.query.q.trim() : "";
   const status = typeof req.query.status === "string" ? req.query.status.toUpperCase() : "ALL";
   const sort = req.query.sort === "oldest" ? "asc" : "desc";
 
-  const where: Record<string, unknown> = { userId: req.auth!.userId };
+  const where: Record<string, unknown> = { ...scope };
   if (
     status !== "ALL" &&
     ["DRAFT", "PENDING_SIGNATURE", "SIGNED", "EXPIRED", "ARCHIVED"].includes(status)
@@ -246,6 +256,8 @@ router.get("/", requireAuth, async (req, res) => {
 
 router.post("/", requireAuth, genLimiter, async (req, res) => {
   const userId = req.auth!.userId;
+  const companyAccess = await getCompanyAccess(userId);
+  const billingUserId = companyAccess?.ownerId ?? userId;
   const device = req.device!;
   const idempotencyKey =
     typeof req.headers["idempotency-key"] === "string"
@@ -305,7 +317,7 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
   }
 
   // 2. Acquire Redis distributed lock to stop parallel double-submit races
-  const lockKey = `contract_gen:${userId}`;
+  const lockKey = `contract_gen:${billingUserId}`;
   const acquired = await acquireLock(lockKey, 15);
   if (!acquired) {
     res.status(409).json({
@@ -344,7 +356,7 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
 
     const result = await prisma.$transaction(async (tx) => {
       const subscription = await tx.subscription.findUnique({
-        where: { userId },
+        where: { userId: billingUserId },
         include: { plan: true },
       });
 
@@ -353,10 +365,10 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
       }
 
       const usage = await tx.usagePeriod.upsert({
-        where: { userId_periodKey: { userId, periodKey } },
+        where: { userId_periodKey: { userId: billingUserId, periodKey } },
         update: {},
         create: {
-          userId,
+          userId: billingUserId,
           periodKey,
           contractsGenerated: 0,
           conversionsRun: 0,
@@ -378,7 +390,9 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
         throw new Error("QUOTA_EXCEEDED");
       }
 
-      let company = await tx.company.findUnique({ where: { userId } });
+      let company = companyAccess
+        ? await tx.company.findUnique({ where: { id: companyAccess.company.id } })
+        : await tx.company.findUnique({ where: { userId } });
       if (!company) {
         company = await tx.company.create({
           data: {
@@ -490,7 +504,7 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
       });
 
       await prisma.usagePeriod.update({
-        where: { userId_periodKey: { userId, periodKey } },
+        where: { userId_periodKey: { userId: billingUserId, periodKey } },
         data: { storageUsedBytes: { increment: BigInt(pdfMeta.sizeBytes) } },
       });
     }
@@ -538,8 +552,9 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
 });
 
 router.get("/:id", requireAuth, async (req, res) => {
+  const scope = await getContractScope(req.auth!.userId);
   const contract = await prisma.contract.findFirst({
-    where: { id: String(req.params.id), userId: req.auth!.userId },
+    where: { id: String(req.params.id), ...scope },
     include: {
       company: true,
       signatures: { orderBy: { signedAt: "desc" } },
@@ -560,9 +575,10 @@ router.get("/:id", requireAuth, async (req, res) => {
 });
 
 router.get("/:id/pdf", requireAuth, async (req, res) => {
+  const scope = await getContractScope(req.auth!.userId);
   const contract = await prisma.contract.findFirst({
-    where: { id: String(req.params.id), userId: req.auth!.userId },
-    select: { id: true, contractNumber: true },
+    where: { id: String(req.params.id), ...scope },
+    select: { id: true, contractNumber: true, companyId: true },
   });
 
   if (!contract) {
@@ -570,7 +586,7 @@ router.get("/:id/pdf", requireAuth, async (req, res) => {
     return;
   }
 
-  const fullPath = await regenerateContractPdf(contract.id, req.auth!.userId);
+  const fullPath = await regenerateContractPdf(contract.id, contract.companyId);
 
   res.removeHeader("X-Frame-Options");
   res.setHeader("Content-Type", "application/pdf");
@@ -593,9 +609,10 @@ router.post("/:id/sign", requireAuth, async (req, res) => {
 
   const userId = req.auth!.userId;
   const device = req.device!;
+  const scope = await getContractScope(userId);
 
   const contract = await prisma.contract.findFirst({
-    where: { id: String(req.params.id), userId },
+    where: { id: String(req.params.id), ...scope },
     include: { company: true },
   });
 
@@ -635,7 +652,7 @@ router.post("/:id/sign", requireAuth, async (req, res) => {
     },
   });
 
-  await regenerateContractPdf(contract.id, userId);
+  await regenerateContractPdf(contract.id, contract.companyId);
   const updated = await prisma.contract.findUniqueOrThrow({
     where: { id: contract.id },
   });
@@ -658,8 +675,9 @@ router.post("/:id/sign", requireAuth, async (req, res) => {
 });
 
 router.delete("/:id", requireAuth, async (req, res) => {
+  const scope = await getContractScope(req.auth!.userId);
   const contract = await prisma.contract.findFirst({
-    where: { id: String(req.params.id), userId: req.auth!.userId },
+    where: { id: String(req.params.id), ...scope },
   });
 
   if (!contract) {
@@ -687,8 +705,9 @@ router.delete("/:id", requireAuth, async (req, res) => {
 });
 
 router.post("/:id/invite", requireAuth, async (req, res) => {
+  const scope = await getContractScope(req.auth!.userId);
   const contract = await prisma.contract.findFirst({
-    where: { id: String(req.params.id), userId: req.auth!.userId },
+    where: { id: String(req.params.id), ...scope },
   });
 
   if (!contract) {
@@ -836,7 +855,7 @@ router.post("/invite/:token/sign", async (req, res) => {
     return;
   }
 
-  await regenerateContractPdf(contract.id, contract.userId);
+  await regenerateContractPdf(contract.id, contract.companyId);
 
   await recordAuditLog({
     userId: contract.userId,

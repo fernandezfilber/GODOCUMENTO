@@ -8,6 +8,7 @@ import { prisma } from "../lib/prisma";
 import { requireAuth } from "../middleware/auth";
 import { uploadMemory } from "../middleware/upload";
 import { recordAuditLog } from "../services/audit";
+import { getCompanyAccess } from "../services/companyAccess";
 
 const router = Router();
 
@@ -36,10 +37,8 @@ const companySchema = z.object({
 });
 
 router.get("/", requireAuth, async (req, res) => {
-  const company = await prisma.company.findUnique({
-    where: { userId: req.auth!.userId },
-  });
-  res.json({ company });
+  const access = await getCompanyAccess(req.auth!.userId);
+  res.json({ company: access?.company ?? null });
 });
 
 router.put("/", requireAuth, async (req, res) => {
@@ -52,14 +51,20 @@ router.put("/", requireAuth, async (req, res) => {
     return;
   }
 
-  const company = await prisma.company.upsert({
-    where: { userId: req.auth!.userId },
-    update: parsed.data,
-    create: {
-      userId: req.auth!.userId,
-      ...parsed.data,
-    },
-  });
+  const access = await getCompanyAccess(req.auth!.userId);
+  const company = access
+    ? await prisma.company.update({
+        where: { id: access.company.id },
+        data: parsed.data,
+      })
+    : await prisma.company.upsert({
+        where: { userId: req.auth!.userId },
+        update: parsed.data,
+        create: {
+          userId: req.auth!.userId,
+          ...parsed.data,
+        },
+      });
 
   await recordAuditLog({
     userId: req.auth!.userId,
@@ -84,11 +89,10 @@ router.post("/logo", requireAuth, uploadMemory.single("logo"), async (req, res) 
     return;
   }
 
-  const subscription = await prisma.subscription.findUnique({
-    where: { userId: req.auth!.userId },
-    include: { plan: { select: { maxStorageBytes: true } } },
-  });
+  const access = await getCompanyAccess(req.auth!.userId);
+  const subscription = access?.subscription;
   if (
+    !access ||
     !subscription ||
     subscription.status !== "ACTIVE" ||
     subscription.plan.maxStorageBytes <= BigInt(0)
@@ -103,11 +107,11 @@ router.post("/logo", requireAuth, uploadMemory.single("logo"), async (req, res) 
   const logosDir = path.resolve(env.STORAGE_DIR, "logos");
   await fs.promises.mkdir(logosDir, { recursive: true });
   const ext = file.mimetype === "image/png" ? ".png" : ".jpg";
-  const fileName = `${req.auth!.userId}-${randomToken(6)}${ext}`;
+  const fileName = `${access.ownerId}-${randomToken(6)}${ext}`;
   await fs.promises.writeFile(path.join(logosDir, fileName), file.buffer);
 
   const company = await prisma.company.update({
-    where: { userId: req.auth!.userId },
+    where: { id: access.company.id },
     data: { logoUrl: fileName },
   });
 
@@ -115,11 +119,10 @@ router.post("/logo", requireAuth, uploadMemory.single("logo"), async (req, res) 
 });
 
 router.get("/logo", requireAuth, async (req, res) => {
-  const subscription = await prisma.subscription.findUnique({
-    where: { userId: req.auth!.userId },
-    include: { plan: { select: { maxStorageBytes: true } } },
-  });
+  const access = await getCompanyAccess(req.auth!.userId);
+  const subscription = access?.subscription;
   if (
+    !access ||
     !subscription ||
     subscription.status !== "ACTIVE" ||
     subscription.plan.maxStorageBytes <= BigInt(0)
@@ -131,16 +134,16 @@ router.get("/logo", requireAuth, async (req, res) => {
     return;
   }
 
-  const company = await prisma.company.findUnique({
-    where: { userId: req.auth!.userId },
-  });
-
-  if (!company?.logoUrl) {
+  if (!access?.company.logoUrl) {
     res.status(404).json({ error: "NO_LOGO" });
     return;
   }
 
-  const fullPath = path.resolve(env.STORAGE_DIR, "logos", path.basename(company.logoUrl));
+  const fullPath = path.resolve(
+    env.STORAGE_DIR,
+    "logos",
+    path.basename(access.company.logoUrl)
+  );
   if (!fs.existsSync(fullPath)) {
     res.status(404).json({ error: "LOGO_MISSING" });
     return;

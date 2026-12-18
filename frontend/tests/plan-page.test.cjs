@@ -44,6 +44,9 @@ test(
       assert.match(html, /Sin almacenamiento/);
       assert.match(html, /Sin biblioteca/);
       assert.match(html, /24 horas/);
+      assert.match(html, /4\.90/);
+      assert.match(html, /9\.90/);
+      assert.match(html, /19\.90/);
     } finally {
       if (server.exitCode === null) {
         server.kill();

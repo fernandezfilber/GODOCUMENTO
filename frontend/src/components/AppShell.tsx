@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Shield,
   User,
+  Users,
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
@@ -53,6 +54,7 @@ const SIDEBAR_GROUPS = [
     title: "Empresa y Plan",
     items: [
       { href: "/empresa", label: "Mi Empresa", icon: Building2 },
+      { href: "/equipo", label: "Equipo", icon: Users },
       { href: "/estadisticas", label: "Estadísticas", icon: BarChart3 },
       { href: "/planes", label: "Planes Premium", icon: Crown },
     ],
@@ -88,7 +90,14 @@ export function BrandLogo({ compact = false }: { compact?: boolean }) {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, currentDevice, isAuthenticated, plan } = useAuth();
+  const {
+    user,
+    currentDevice,
+    isAuthenticated,
+    plan,
+    companyRole,
+    canManageTeam,
+  } = useAuth();
 
   if (AUTH_ROUTES.has(pathname)) {
     return <div className="min-h-screen bg-slate-50">{children}</div>;
@@ -123,24 +132,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 {group.title}
               </p>
               <div className="space-y-1">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const active = isActive(item.href);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
-                        active
-                          ? "bg-brand-50 text-brand-700"
-                          : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-                      }`}
-                    >
-                      <Icon className={`h-5 w-5 ${active ? "text-brand-700" : "text-slate-400"}`} />
-                      {item.label}
-                    </Link>
+                {group.items
+                  .filter((item) => item.href !== "/equipo" || canManageTeam)
+                  .map((item) => {
+                    const Icon = item.icon;
+                    const active = isActive(item.href);
+                    const label =
+                      item.href === "/contratos" && companyRole === "MEMBER"
+                        ? "Contratos del equipo"
+                        : item.label;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition ${
+                          active
+                            ? "bg-brand-50 text-brand-700"
+                            : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                        }`}
+                      >
+                        <Icon className={`h-5 w-5 ${active ? "text-brand-700" : "text-slate-400"}`} />
+                        {label}
+                      </Link>
                   );
-                })}
+                  })}
               </div>
             </div>
           ))}
@@ -171,7 +186,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold text-slate-900">{user.fullName}</p>
                 <p className="truncate text-xs text-slate-500">
-                  Plan {plan?.name || "Gratis"}
+                  Plan {companyRole === "MEMBER" ? "Empresa (equipo)" : plan?.name || "Gratis"}
                 </p>
               </div>
             </Link>

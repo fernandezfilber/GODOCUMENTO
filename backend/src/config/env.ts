@@ -38,6 +38,12 @@ const envSchema = z.object({
   MERCADO_PAGO_ACCESS_TOKEN: z.string().optional().default(""),
   MERCADO_PAGO_WEBHOOK_SECRET: z.string().optional().default(""),
   MERCADO_PAGO_WEBHOOK_URL: z.string().optional().default(""),
+  SMTP_HOST: z.string().optional().default(""),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
+  SMTP_USER: z.string().optional().default(""),
+  SMTP_PASSWORD: z.string().optional().default(""),
+  SMTP_FROM: z.string().optional().default(""),
   STORAGE_DIR: z.string().default("./storage"),
 });
 

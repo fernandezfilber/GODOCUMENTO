@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Building2, Camera, CheckCircle2 } from "lucide-react";
+import { Building2, Camera, CheckCircle2, Users } from "lucide-react";
+import Link from "next/link";
 import { AuthGate } from "@/components/AuthGate";
 import { useAuth } from "@/context/AuthContext";
 import { API_BASE_URL, apiFetch, ApiError } from "@/lib/api";
@@ -9,8 +10,8 @@ import { API_BASE_URL, apiFetch, ApiError } from "@/lib/api";
 const COLORS = ["#1D4ED8", "#0F766E", "#DC2626", "#7C3AED", "#0F172A"];
 
 export default function CompanyPage() {
-  const { company, isAuthenticated, plan, refreshSession } = useAuth();
-  const canSaveLogo = Boolean(plan && plan.maxStorageBytes > 0);
+  const { company, companyPlan, canManageTeam, isAuthenticated, refreshSession } = useAuth();
+  const canSaveLogo = Boolean(companyPlan && companyPlan.maxStorageBytes > 0);
   const [businessName, setBusinessName] = useState("");
   const [ruc, setRuc] = useState("");
   const [phone, setPhone] = useState("");
@@ -91,6 +92,15 @@ export default function CompanyPage() {
           Personaliza el logo, RUC, numeración y color de tus contratos
         </p>
       </div>
+      {canManageTeam && companyPlan?.code === "ENTERPRISE" && (
+        <Link
+          href="/equipo"
+          className="inline-flex items-center gap-2 rounded-xl border border-brand-200 bg-brand-50 px-4 py-2.5 text-sm font-bold text-brand-700"
+        >
+          <Users className="h-4 w-4" />
+          Administrar equipo
+        </Link>
+      )}
 
       <AuthGate>
         <form

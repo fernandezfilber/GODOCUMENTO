@@ -14,6 +14,7 @@ import { isEligibleApprovedPayment } from "../lib/subscriptionPayment";
 import { prisma } from "../lib/prisma";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { recordAuditLog } from "../services/audit";
+import { getCompanyAccess } from "../services/companyAccess";
 
 const router = Router();
 
@@ -171,6 +172,15 @@ async function applyMercadoPagoPayment(
 }
 
 router.post("/checkout", requireAuth, asyncRoute(async (req, res) => {
+  const companyAccess = await getCompanyAccess(req.auth!.userId);
+  if (companyAccess?.role === "MEMBER") {
+    res.status(403).json({
+      error: "TEAM_PLAN_MANAGED_BY_OWNER",
+      message: "El propietario del equipo administra la suscripción Empresa.",
+    });
+    return;
+  }
+
   const parsed = checkoutSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "VALIDATION_ERROR", message: "Plan o periodo inválido." });
@@ -344,7 +354,7 @@ router.post("/payments/confirm-by-id", requireAuth, asyncRoute(async (req, res) 
       externalReference: providerPayment.external_reference,
       userId: req.auth!.userId,
     },
-    select: { id: true },
+    select: { id: true, amount: true },
   });
   if (!localPayment) {
     res.status(404).json({
@@ -364,6 +374,8 @@ router.post("/payments/confirm-by-id", requireAuth, asyncRoute(async (req, res) 
     status,
     providerStatus: providerPayment.status,
     amount: providerPayment.transaction_amount,
+    expectedAmount: Number(localPayment.amount),
+    netReceivedAmount: providerPayment.transaction_details?.net_received_amount,
     currency: providerPayment.currency_id,
   });
 }));

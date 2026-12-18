@@ -21,7 +21,8 @@ const SIGNING_INVITE_KEY = "gd_new_contract_signing_invite_v1";
 
 export default function NewContractPage() {
   const router = useRouter();
-  const { isAuthenticated, plan, usage, refreshSession } = useAuth();
+  const { isAuthenticated, plan, contractPlan, companyRole, usage, refreshSession } = useAuth();
+  const effectiveContractPlan = companyRole === "MEMBER" ? contractPlan : plan;
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [templates, setTemplates] = useState<TemplateOption[]>([]);
 
@@ -406,7 +407,7 @@ export default function NewContractPage() {
                 <h2 className="text-base font-bold text-slate-900">Confirmar y generar PDF</h2>
                 <p className="text-xs text-slate-500">
                   Consumo actual: {usage?.contractsGenerated ?? 0} de{" "}
-                  {plan?.maxContractsPerMonth ?? 2} contratos este mes
+                  {effectiveContractPlan?.maxContractsPerMonth ?? 2} contratos este mes
                 </p>
                 <p className="text-xs text-slate-500">
                   Al generar, se creará un enlace único de firma válido por 15 minutos. Podrás

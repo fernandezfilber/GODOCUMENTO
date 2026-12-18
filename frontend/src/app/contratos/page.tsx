@@ -36,7 +36,7 @@ const STATUS_BADGES: Record<string, { label: string; cls: string }> = {
 };
 
 export default function ContractsPage() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, companyRole } = useAuth();
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -62,7 +62,9 @@ export default function ContractsPage() {
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Mis Contratos</h1>
+          <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">
+            {companyRole === "MEMBER" ? "Contratos del equipo" : "Mis Contratos"}
+          </h1>
           <p className="text-xs sm:text-sm text-slate-500">
             Consulta, previsualiza o envía contratos para firma
           </p>

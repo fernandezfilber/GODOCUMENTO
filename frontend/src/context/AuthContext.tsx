@@ -53,6 +53,10 @@ export interface DeviceInfo {
 interface AuthContextValue {
   user: AuthUser | null;
   plan: PlanInfo | null;
+  contractPlan: PlanInfo | null;
+  companyPlan: { code: string; maxStorageBytes: number } | null;
+  companyRole: "OWNER" | "MEMBER" | null;
+  canManageTeam: boolean;
   usage: UsageInfo | null;
   company: CompanyInfo | null;
   currentDevice: DeviceInfo | null;
@@ -66,6 +70,10 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   plan: null,
+  contractPlan: null,
+  companyPlan: null,
+  companyRole: null,
+  canManageTeam: false,
   usage: null,
   company: null,
   currentDevice: null,
@@ -79,6 +87,13 @@ const AuthContext = createContext<AuthContextValue>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [plan, setPlan] = useState<PlanInfo | null>(null);
+  const [contractPlan, setContractPlan] = useState<PlanInfo | null>(null);
+  const [companyPlan, setCompanyPlan] = useState<{
+    code: string;
+    maxStorageBytes: number;
+  } | null>(null);
+  const [companyRole, setCompanyRole] = useState<"OWNER" | "MEMBER" | null>(null);
+  const [canManageTeam, setCanManageTeam] = useState(false);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
   const [company, setCompany] = useState<CompanyInfo | null>(null);
   const [currentDevice, setCurrentDevice] = useState<DeviceInfo | null>(null);
@@ -95,6 +110,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const meRes = await apiFetch<{
         user: AuthUser;
         plan: PlanInfo | null;
+        contractPlan: PlanInfo | null;
+        companyPlan: { code: string; maxStorageBytes: number } | null;
+        companyRole: "OWNER" | "MEMBER" | null;
+        canManageTeam: boolean;
         usage: UsageInfo;
         company: CompanyInfo | null;
         currentDevice: DeviceInfo;
@@ -102,12 +121,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       setUser(meRes.user);
       setPlan(meRes.plan);
+      setContractPlan(meRes.contractPlan);
+      setCompanyPlan(meRes.companyPlan);
+      setCompanyRole(meRes.companyRole);
+      setCanManageTeam(meRes.canManageTeam);
       setUsage(meRes.usage);
       setCompany(meRes.company);
       setCurrentDevice(meRes.currentDevice);
     } catch (err) {
       setUser(null);
       setPlan(null);
+      setContractPlan(null);
+      setCompanyPlan(null);
+      setCompanyRole(null);
+      setCanManageTeam(false);
       setUsage(null);
       setCompany(null);
       if (err instanceof TypeError) {
@@ -128,6 +155,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setUser(null);
       setPlan(null);
+      setContractPlan(null);
+      setCompanyPlan(null);
+      setCompanyRole(null);
+      setCanManageTeam(false);
       setUsage(null);
       setCompany(null);
     }
@@ -138,6 +169,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         plan,
+        contractPlan,
+        companyPlan,
+        companyRole,
+        canManageTeam,
         usage,
         company,
         currentDevice,

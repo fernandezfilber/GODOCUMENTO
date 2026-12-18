@@ -8,6 +8,7 @@ const approvedPayment: MercadoPagoPayment = {
   external_reference: "checkout-reference",
   transaction_amount: 19.9,
   currency_id: "PEN",
+  transaction_details: { net_received_amount: 17.9 },
 };
 
 describe("approved subscription payment eligibility", () => {
@@ -15,6 +16,12 @@ describe("approved subscription payment eligibility", () => {
     expect(
       isEligibleApprovedPayment(approvedPayment, { amount: 19.9, status: "REJECTED" })
     ).toBe(true);
+  });
+
+  it("does not mistake the net payout for the amount charged to the customer", () => {
+    expect(
+      isEligibleApprovedPayment(approvedPayment, { amount: 17.9, status: "REJECTED" })
+    ).toBe(false);
   });
 
   it("does not recover rejected checkouts when the amount or currency does not match", () => {

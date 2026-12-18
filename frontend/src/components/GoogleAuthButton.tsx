@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, ApiError } from "@/lib/api";
+import { getSafeAuthRedirect } from "@/lib/authRedirect";
 import { useAuth } from "@/context/AuthContext";
 
 declare global {
@@ -54,7 +55,7 @@ export function GoogleAuthButton({ label = "Continuar con Google" }: { label?: s
               body: JSON.stringify({ idToken: res.credential }),
             });
             await refreshSession();
-            router.push("/");
+            router.push(getSafeAuthRedirect());
           } catch (err) {
             setError(
               err instanceof ApiError

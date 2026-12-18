@@ -83,17 +83,17 @@ enum JobStatus {
 }
 
 model User {
-  id                  String     @id @default(cuid())
-  email               String     @unique @db.VarChar(255)
-  passwordHash        String?    @db.VarChar(255)
-  fullName            String     @db.VarChar(150)
-  avatarUrl           String?    @db.VarChar(500)
-  emailVerifiedAt     DateTime?
-  googleSub           String?    @unique @db.VarChar(128)
-  googleEmail         String?    @db.VarChar(255)
-  googleVerified      Boolean    @default(false)
-  role                UserRole   @default(USER)
-  status              UserStatus @default(ACTIVE)
+  id                   String     @id @default(cuid())
+  email                String     @unique @db.VarChar(255)
+  passwordHash         String?    @db.VarChar(255)
+  fullName             String     @db.VarChar(150)
+  avatarUrl            String?    @db.VarChar(500)
+  emailVerifiedAt      DateTime?
+  googleSub            String?    @unique @db.VarChar(128)
+  googleEmail          String?    @db.VarChar(255)
+  googleVerified       Boolean    @default(false)
+  role                 UserRole   @default(USER)
+  status               UserStatus @default(ACTIVE)
   tokenVersion         Int        @default(1)
   failedLoginAttempts  Int        @default(0)
   lockedUntil          DateTime?
@@ -103,18 +103,20 @@ model User {
   createdAt            DateTime   @default(now())
   updatedAt            DateTime   @updatedAt
 
-  userDevices     UserDevice[]
-  refreshSessions RefreshSession[]
-  subscription    Subscription?
+  userDevices          UserDevice[]
+  refreshSessions      RefreshSession[]
+  subscription         Subscription?
   subscriptionPayments SubscriptionPayment[]
-  usagePeriods    UsagePeriod[]
-  company         Company?
-  contracts       Contract[]
-  signatures      SignatureRecord[]
-  documentFiles   DocumentFile[]
-  conversionJobs  ConversionJob[]
-  supportTickets  SupportTicket[]
-  auditLogs       AuditLog[]
+  usagePeriods         UsagePeriod[]
+  company              Company?
+  contracts            Contract[]
+  signatures           SignatureRecord[]
+  documentFiles        DocumentFile[]
+  conversionJobs       ConversionJob[]
+  supportTickets       SupportTicket[]
+  auditLogs            AuditLog[]
+  teamMemberships      CompanyTeamMember[]   @relation("TeamMemberUser")
+  sentTeamInvitations  CompanyTeamMember[]   @relation("TeamInviter")
 
   @@index([email])
   @@index([status])
@@ -215,7 +217,7 @@ model Subscription {
   status             SubscriptionStatus @default(ACTIVE)
   currentPeriodStart DateTime
   currentPeriodEnd   DateTime
-  billingPeriod      BillingPeriod       @default(MONTHLY)
+  billingPeriod      BillingPeriod      @default(MONTHLY)
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
@@ -279,8 +281,30 @@ model Company {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  contracts Contract[]
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contracts   Contract[]
+  teamMembers CompanyTeamMember[]
+}
+
+model CompanyTeamMember {
+  id          String    @id @default(cuid())
+  companyId   String
+  userId      String?   @unique
+  invitedById String
+  email       String    @db.VarChar(255)
+  tokenHash   String    @unique @db.Char(64)
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user      User?   @relation("TeamMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy User    @relation("TeamInviter", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, email])
+  @@index([userId, acceptedAt])
+  @@index([companyId, acceptedAt])
 }
 
 model ContractTemplate {
@@ -410,14 +434,14 @@ model ConversionJob {
 }
 
 model SigningInvite {
-  id         String    @id @default(cuid())
-  contractId String
-  tokenHash  String    @unique @db.Char(64)
-  signerName String    @db.VarChar(160)
-  signerEmail String   @db.VarChar(255)
-  expiresAt  DateTime
-  usedAt     DateTime?
-  createdAt  DateTime  @default(now())
+  id          String    @id @default(cuid())
+  contractId  String
+  tokenHash   String    @unique @db.Char(64)
+  signerName  String    @db.VarChar(160)
+  signerEmail String    @db.VarChar(255)
+  expiresAt   DateTime
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
 
   contract Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
 

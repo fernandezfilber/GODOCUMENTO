@@ -13,6 +13,9 @@ export interface MercadoPagoPayment {
   external_reference: string | null;
   transaction_amount: number;
   currency_id: string;
+  transaction_details?: {
+    net_received_amount?: number;
+  };
 }
 
 export function calculatePrice(pricePen: number, billingPeriod: "MONTHLY" | "ANNUAL"): number {

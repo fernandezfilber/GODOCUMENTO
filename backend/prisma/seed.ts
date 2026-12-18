@@ -19,7 +19,7 @@ async function main() {
     {
       code: "PERSONAL",
       name: "Personal",
-      pricePen: 19.9,
+      pricePen: 4.9,
       maxContractsPerMonth: 30,
       maxConversionsPerMonth: 50,
       maxStorageBytes: BigInt(2 * 1024 * 1024 * 1024), // 2 GB
@@ -31,7 +31,7 @@ async function main() {
     {
       code: "PRO",
       name: "Profesional",
-      pricePen: 39.9,
+      pricePen: 9.9,
       maxContractsPerMonth: 150,
       maxConversionsPerMonth: 200,
       maxStorageBytes: BigInt(10 * 1024 * 1024 * 1024), // 10 GB
@@ -43,7 +43,7 @@ async function main() {
     {
       code: "ENTERPRISE",
       name: "Empresa",
-      pricePen: 79.9,
+      pricePen: 19.9,
       maxContractsPerMonth: 1000,
       maxConversionsPerMonth: 1000,
       maxStorageBytes: BigInt(50 * 1024 * 1024 * 1024), // 50 GB

@@ -29,7 +29,16 @@ interface StatsSummary {
 }
 
 export default function HomePage() {
-  const { user, plan, usage, isAuthenticated, currentDevice } = useAuth();
+  const {
+    user,
+    plan,
+    contractPlan,
+    companyRole,
+    usage,
+    isAuthenticated,
+    currentDevice,
+  } = useAuth();
+  const effectiveContractPlan = companyRole === "MEMBER" ? contractPlan : plan;
   const [stats, setStats] = useState<StatsSummary | null>(null);
 
   useEffect(() => {
@@ -63,8 +72,8 @@ export default function HomePage() {
             </h1>
             <p className="mt-1 text-sm text-brand-100">
               {isAuthenticated
-                ? `Plan ${plan?.name || "Gratis"} · ${usage?.contractsGenerated ?? 0}/${
-                    plan?.maxContractsPerMonth ?? 2
+                ? `Plan ${companyRole === "MEMBER" ? "Empresa (equipo)" : effectiveContractPlan?.name || "Gratis"} · ${usage?.contractsGenerated ?? 0}/${
+                    effectiveContractPlan?.maxContractsPerMonth ?? 2
                   } contratos usados este mes`
                 : "Crea, firma, organiza y convierte documentos desde tu móvil o PC"}
             </p>
