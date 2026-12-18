@@ -10,6 +10,7 @@ import {
   MercadoPagoPayment,
   verifyMercadoPagoSignature,
 } from "../lib/mercadoPago";
+import { isEligibleApprovedPayment } from "../lib/subscriptionPayment";
 import { prisma } from "../lib/prisma";
 import { requireAdmin, requireAuth } from "../middleware/auth";
 import { recordAuditLog } from "../services/audit";
@@ -47,14 +48,15 @@ async function applyMercadoPagoPayment(
   if (!payment) return null;
 
   if (
-    providerPayment.status === "approved" &&
-    providerPayment.currency_id === "PEN" &&
-    Math.abs(providerPayment.transaction_amount - Number(payment.amount)) < 0.01
+    isEligibleApprovedPayment(providerPayment, {
+      amount: Number(payment.amount),
+      status: payment.status,
+    })
   ) {
     const now = new Date();
     const activated = await prisma.$transaction(async (tx) => {
       const claimed = await tx.subscriptionPayment.updateMany({
-        where: { id: payment.id, status: "PENDING" },
+        where: { id: payment.id, status: { in: ["PENDING", "REJECTED"] } },
         data: {
           status: "APPROVED",
           paymentId: String(providerPayment.id),
