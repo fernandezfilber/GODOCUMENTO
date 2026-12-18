@@ -27,6 +27,8 @@ interface UserPlanPayment {
   billingPeriod: "MONTHLY" | "ANNUAL";
 }
 
+const PENDING_PAYMENT_REFERENCE_KEY = "gd_pending_mp_payment_reference";
+
 const FALLBACK_PLANS: PlanCatalogItem[] = [
   {
     id: "1",
@@ -90,6 +92,7 @@ export default function PlansPage() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
+  const [verifyingPayment, setVerifyingPayment] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -114,18 +117,17 @@ export default function PlansPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const checkoutResult = params.get("payment");
-    const reference = params.get("external_reference");
+    const reference =
+      params.get("external_reference") ||
+      window.sessionStorage.getItem(PENDING_PAYMENT_REFERENCE_KEY);
     const paymentId = params.get("payment_id") || params.get("collection_id");
 
     if (checkoutResult === "failure") {
+      window.sessionStorage.removeItem(PENDING_PAYMENT_REFERENCE_KEY);
       setMessage("El pago no se completó. No se activó ningún plan.");
       return;
     }
-    if (checkoutResult === "pending") {
-      setMessage("El pago está pendiente de confirmación de Mercado Pago.");
-      return;
-    }
-    if (checkoutResult !== "success") return;
+    if (checkoutResult !== "success" && checkoutResult !== "pending" && !reference) return;
     if (isLoading) return;
     if (!reference || !isAuthenticated) {
       setMessage("Pago recibido. Inicia sesión para consultar la activación del plan.");
@@ -137,6 +139,10 @@ export default function PlansPage() {
     let attempts = 0;
     const checkPayment = async () => {
       try {
+        await apiFetch(`/plans/payments/${encodeURIComponent(reference)}/confirm`, {
+          method: "POST",
+          body: JSON.stringify(paymentId ? { paymentId } : {}),
+        });
         const result = await apiFetch<{ payment: UserPlanPayment }>(
           `/plans/payments/${encodeURIComponent(reference)}`
         );
@@ -147,16 +153,19 @@ export default function PlansPage() {
               result.payment.billingPeriod === "ANNUAL" ? "anual" : "mensual"
             } activado correctamente.`
           );
+          window.sessionStorage.removeItem(PENDING_PAYMENT_REFERENCE_KEY);
           await refreshSession();
           return;
         }
         if (result.payment.status === "REJECTED") {
+          window.sessionStorage.removeItem(PENDING_PAYMENT_REFERENCE_KEY);
           setMessage("El pago fue rechazado. No se activó ningún plan.");
           return;
         }
         attempts += 1;
-        setMessage("Pago recibido; esperando la confirmación segura de Mercado Pago...");
-        if (attempts < 8) timer = setTimeout(checkPayment, 2000);
+        setMessage("Verificando el pago con Mercado Pago; el plan se activará al confirmarse...");
+        if (attempts < 30) timer = setTimeout(checkPayment, 2000);
+        else setMessage("El pago todavía no aparece confirmado. Puedes recargar esta página para volver a verificarlo; no vuelvas a pagar.");
       } catch (err) {
         if (!cancelled) {
           setError(
@@ -165,20 +174,7 @@ export default function PlansPage() {
         }
       }
     };
-    const confirmReturnedPayment = async () => {
-      if (paymentId) {
-        try {
-          await apiFetch(`/plans/payments/${encodeURIComponent(reference)}/confirm`, {
-            method: "POST",
-            body: JSON.stringify({ paymentId }),
-          });
-        } catch {
-          // The signed webhook remains the source of truth if return data is incomplete.
-        }
-      }
-      await checkPayment();
-    };
-    void confirmReturnedPayment();
+    void checkPayment();
 
     return () => {
       cancelled = true;
@@ -205,15 +201,47 @@ export default function PlansPage() {
         return;
       }
 
-      const checkout = await apiFetch<{ checkoutUrl: string }>("/plans/checkout", {
+      const checkout = await apiFetch<{ checkoutUrl: string; reference: string }>(
+        "/plans/checkout",
+        {
         method: "POST",
         body: JSON.stringify({ planCode, billingPeriod }),
-      });
+        }
+      );
+      window.sessionStorage.setItem(PENDING_PAYMENT_REFERENCE_KEY, checkout.reference);
       window.location.assign(checkout.checkoutUrl);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "No se pudo iniciar el pago.");
     } finally {
       setSwitching(null);
+    }
+  };
+
+  const handleVerifyRecentPayment = async () => {
+    if (!isAuthenticated || verifyingPayment) return;
+    setVerifyingPayment(true);
+    setError(null);
+    try {
+      const result = await apiFetch<{ payments: Array<{ status: string | null }> }>(
+        "/plans/payments/reconcile-pending",
+        { method: "POST", body: JSON.stringify({}) }
+      );
+      await refreshSession();
+      if (result.payments.some((payment) => payment.status === "APPROVED")) {
+        setMessage("Pago confirmado y plan actualizado correctamente.");
+      } else {
+        setMessage(
+          "Aún no encontramos un pago aprobado asociado a tu cuenta. Si acabas de pagar, espera un minuto y vuelve a verificar; no pagues otra vez."
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo verificar el pago. Inténtalo nuevamente."
+      );
+    } finally {
+      setVerifyingPayment(false);
     }
   };
 
@@ -236,6 +264,16 @@ export default function PlansPage() {
         <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700" role="alert">
           {error}
         </div>
+      )}
+      {isAuthenticated && activePlan?.code === "FREE" && (
+        <button
+          type="button"
+          onClick={handleVerifyRecentPayment}
+          disabled={verifyingPayment}
+          className="btn-secondary w-full sm:w-auto"
+        >
+          {verifyingPayment ? "Verificando pago..." : "Ya pagué · Verificar mi pago"}
+        </button>
       )}
 
       <div className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:justify-between">

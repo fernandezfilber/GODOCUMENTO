@@ -117,6 +117,44 @@ export async function fetchMercadoPagoPayment(paymentId: string): Promise<Mercad
   return result as MercadoPagoPayment;
 }
 
+export async function findMercadoPagoPaymentByReference(
+  externalReference: string
+): Promise<MercadoPagoPayment | null> {
+  if (!env.MERCADO_PAGO_ACCESS_TOKEN) {
+    throw new Error("Mercado Pago no está configurado en el servidor.");
+  }
+
+  const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
+  searchUrl.searchParams.set("external_reference", externalReference);
+  searchUrl.searchParams.set("sort", "date_created");
+  searchUrl.searchParams.set("criteria", "desc");
+
+  const response = await fetch(searchUrl, {
+    headers: { Authorization: `Bearer ${env.MERCADO_PAGO_ACCESS_TOKEN}` },
+  });
+  const result = (await response.json().catch(() => ({}))) as {
+    results?: Array<{
+      id?: string | number;
+      external_reference?: string;
+      status?: string;
+    }>;
+  };
+  if (!response.ok) {
+    throw new Error("No se pudo buscar el pago en Mercado Pago.");
+  }
+
+  const matches = (result.results || []).filter(
+    (payment) =>
+      (typeof payment.id === "number" || typeof payment.id === "string") &&
+      payment.external_reference === externalReference
+  );
+  const matchingPayment =
+    matches.find((payment) => payment.status === "approved") || matches[0];
+  if (!matchingPayment?.id) return null;
+
+  return fetchMercadoPagoPayment(String(matchingPayment.id));
+}
+
 export function verifyMercadoPagoSignature(input: {
   paymentId: string;
   requestId: string | undefined;

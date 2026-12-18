@@ -5,6 +5,7 @@ import {
   addBillingPeriod,
   calculatePrice,
   createMercadoPagoPreference,
+  findMercadoPagoPaymentByReference,
   fetchMercadoPagoPayment,
   MercadoPagoPayment,
   verifyMercadoPagoSignature,
@@ -254,7 +255,9 @@ router.get("/payments/:reference", requireAuth, asyncRoute(async (req, res) => {
 }));
 
 router.post("/payments/:reference/confirm", requireAuth, asyncRoute(async (req, res) => {
-  const parsed = z.object({ paymentId: z.union([z.string(), z.number()]) }).safeParse(req.body);
+  const parsed = z
+    .object({ paymentId: z.union([z.string(), z.number()]).optional() })
+    .safeParse(req.body ?? {});
   if (!parsed.success) {
     res.status(400).json({ error: "VALIDATION_ERROR", message: "ID del pago inválido." });
     return;
@@ -263,16 +266,29 @@ router.post("/payments/:reference/confirm", requireAuth, asyncRoute(async (req, 
   const reference = String(req.params.reference);
   const payment = await prisma.subscriptionPayment.findFirst({
     where: { externalReference: reference, userId: req.auth!.userId },
-    select: { id: true },
+    select: { id: true, status: true },
   });
   if (!payment) {
     res.status(404).json({ error: "NOT_FOUND", message: "No se encontró el pago." });
     return;
   }
 
-  const providerPayment = await fetchMercadoPagoPayment(String(parsed.data.paymentId));
+  if (payment.status === "APPROVED") {
+    res.json({ status: payment.status });
+    return;
+  }
+
+  const providerPayment = parsed.data.paymentId
+    ? await fetchMercadoPagoPayment(String(parsed.data.paymentId))
+    : await findMercadoPagoPaymentByReference(reference);
+  if (!providerPayment) {
+    res.json({ status: payment.status });
+    return;
+  }
+
   if (
-    String(providerPayment.id) !== String(parsed.data.paymentId) ||
+    (parsed.data.paymentId &&
+      String(providerPayment.id) !== String(parsed.data.paymentId)) ||
     providerPayment.external_reference !== reference
   ) {
     res.status(400).json({
@@ -287,6 +303,39 @@ router.post("/payments/:reference/confirm", requireAuth, asyncRoute(async (req, 
     userAgent: req.device!.userAgent,
   });
   res.json({ status });
+}));
+
+router.post("/payments/reconcile-pending", requireAuth, asyncRoute(async (req, res) => {
+  const pendingPayments = await prisma.subscriptionPayment.findMany({
+    where: { userId: req.auth!.userId, status: "PENDING" },
+    orderBy: { createdAt: "desc" },
+    take: 10,
+    select: { externalReference: true },
+  });
+  const paymentStatuses: Array<{ status: string | null }> = [];
+
+  for (const payment of pendingPayments) {
+    const providerPayment = await findMercadoPagoPaymentByReference(
+      payment.externalReference
+    );
+    if (!providerPayment) {
+      paymentStatuses.push({ status: "PENDING" });
+      continue;
+    }
+
+    if (providerPayment.external_reference !== payment.externalReference) {
+      paymentStatuses.push({ status: "PENDING" });
+      continue;
+    }
+
+    const status = await applyMercadoPagoPayment(providerPayment, {
+      ipAddress: req.device!.ipAddress,
+      userAgent: req.device!.userAgent,
+    });
+    paymentStatuses.push({ status });
+  }
+
+  res.json({ payments: paymentStatuses });
 }));
 
 router.post("/webhook", asyncRoute(async (req, res) => {
