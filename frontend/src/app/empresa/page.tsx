@@ -1,15 +1,16 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Building2, CheckCircle2 } from "lucide-react";
+import { Building2, Camera, CheckCircle2 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { useAuth } from "@/context/AuthContext";
-import { apiFetch, ApiError } from "@/lib/api";
+import { API_BASE_URL, apiFetch, ApiError } from "@/lib/api";
 
 const COLORS = ["#1D4ED8", "#0F766E", "#DC2626", "#7C3AED", "#0F172A"];
 
 export default function CompanyPage() {
-  const { company, isAuthenticated, refreshSession } = useAuth();
+  const { company, isAuthenticated, plan, refreshSession } = useAuth();
+  const canSaveLogo = Boolean(plan && plan.maxStorageBytes > 0);
   const [businessName, setBusinessName] = useState("");
   const [ruc, setRuc] = useState("");
   const [phone, setPhone] = useState("");
@@ -17,6 +18,8 @@ export default function CompanyPage() {
   const [address, setAddress] = useState("");
   const [numberingPrefix, setNumberingPrefix] = useState("GD");
   const [primaryColor, setPrimaryColor] = useState("#1D4ED8");
+  const [logoVersion, setLogoVersion] = useState(0);
+  const [hasLogo, setHasLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -30,8 +33,27 @@ export default function CompanyPage() {
       setAddress(company.address || "");
       setNumberingPrefix(company.numberingPrefix || "GD");
       setPrimaryColor(company.primaryColor || "#1D4ED8");
+      setHasLogo(Boolean((company as { logoUrl?: string | null }).logoUrl));
     }
   }, [company]);
+
+  const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setSavedMsg(null);
+    const formData = new FormData();
+    formData.append("logo", file);
+    try {
+      await apiFetch("/company/logo", { method: "POST", body: formData });
+      setHasLogo(true);
+      setLogoVersion((v) => v + 1);
+      await refreshSession();
+      setSavedMsg("Logo de empresa actualizado.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo subir el logo.");
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +88,7 @@ export default function CompanyPage() {
       <div>
         <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Mi Empresa</h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Personaliza el encabezado, RUC, numeración y color de tus contratos
+          Personaliza el logo, RUC, numeración y color de tus contratos
         </p>
       </div>
 
@@ -75,12 +97,46 @@ export default function CompanyPage() {
           onSubmit={handleSave}
           className="rounded-3xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4"
         >
-          <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-4">
+          {/* Logo Upload matching prototype */}
+          {canSaveLogo ? (
+            <label className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-5 cursor-pointer hover:border-brand-400">
+              {hasLogo ? (
+                <img
+                  src={`${API_BASE_URL}/company/logo?v=${logoVersion}`}
+                  alt="Logo de empresa"
+                  className="h-16 w-auto rounded-xl object-contain"
+                />
+              ) : (
+                <div
+                  className="flex h-12 w-12 items-center justify-center rounded-2xl text-white"
+                  style={{ backgroundColor: primaryColor }}
+                >
+                  <Camera className="h-6 w-6" />
+                </div>
+              )}
+              <span className="text-xs font-bold text-brand-700">Subir logo (JPG o PNG)</span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg"
+                onChange={handleLogoUpload}
+                className="hidden"
+              />
+            </label>
+          ) : (
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              El plan Gratis no guarda logos.{" "}
+              <a href="/planes" className="font-bold underline">
+                Ver planes con almacenamiento
+              </a>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3.5">
             <div
-              className="flex h-12 w-12 items-center justify-center rounded-2xl text-white"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-white"
               style={{ backgroundColor: primaryColor }}
             >
-              <Building2 className="h-6 w-6" />
+              <Building2 className="h-5 w-5" />
             </div>
             <div>
               <p className="text-sm font-bold text-slate-900">
@@ -186,7 +242,9 @@ export default function CompanyPage() {
             </div>
           )}
           {error && (
-            <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p>
+            <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">
+              {error}
+            </p>
           )}
 
           <button type="submit" disabled={saving} className="btn-primary w-full">

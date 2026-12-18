@@ -1,7 +1,18 @@
 "use client";
 
-import React, { useState } from "react";
-import { ChevronDown, Headphones, HelpCircle, Mail, PlayCircle, Search } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  ChevronDown,
+  Headphones,
+  HelpCircle,
+  Mail,
+  MessageCircle,
+  Search,
+  Send,
+} from "lucide-react";
+import { useAuth } from "@/context/AuthContext";
+import { apiFetch, ApiError } from "@/lib/api";
 
 const FAQS = [
   {
@@ -22,9 +33,35 @@ const FAQS = [
   },
 ];
 
+interface TicketItem {
+  id: string;
+  subject: string;
+  status: string;
+  createdAt: string;
+}
+
 export default function HelpPage() {
+  const { user, isAuthenticated } = useAuth();
   const [query, setQuery] = useState("");
   const [openIdx, setOpenIdx] = useState<number | null>(0);
+  const [email, setEmail] = useState(user?.email || "");
+  const [subject, setSubject] = useState("");
+  const [message, setMessage] = useState("");
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tickets, setTickets] = useState<TicketItem[]>([]);
+  const whatsappNumber = (process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "").replace(/\D/g, "");
+
+  useEffect(() => {
+    if (user?.email) setEmail(user.email);
+  }, [user]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    apiFetch<{ tickets: TicketItem[] }>("/support/tickets")
+      .then((res) => setTickets(res.tickets))
+      .catch(() => {});
+  }, [isAuthenticated, sent]);
 
   const filtered = FAQS.filter(
     (item) =>
@@ -32,12 +69,29 @@ export default function HelpPage() {
       item.a.toLowerCase().includes(query.toLowerCase())
   );
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSent(false);
+    try {
+      await apiFetch("/support/tickets", {
+        method: "POST",
+        body: JSON.stringify({ email, subject, message }),
+      });
+      setSent(true);
+      setSubject("");
+      setMessage("");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "No se pudo enviar la consulta.");
+    }
+  };
+
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <div>
         <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Centro de Ayuda</h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Respuestas rápidas, guías móviles y contacto con soporte
+          Respuestas rápidas, guías móviles y contacto directo con soporte
         </p>
       </div>
 
@@ -86,27 +140,105 @@ export default function HelpPage() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <PlayCircle className="h-8 w-8 text-brand-700" />
+        <a
+          href={`mailto:soporte@godocumento.com`}
+          className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
+        >
+          <Mail className="h-8 w-8 text-brand-700" />
           <div>
-            <p className="text-sm font-bold text-slate-900">Tutoriales cortos</p>
-            <p className="text-xs text-slate-500">Guías paso a paso para móvil</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <Mail className="h-8 w-8 text-emerald-600" />
-          <div>
-            <p className="text-sm font-bold text-slate-900">Contacto Soporte</p>
+            <p className="text-sm font-bold text-slate-900">Correo directo</p>
             <p className="text-xs text-slate-500">soporte@godocumento.com</p>
           </div>
-        </div>
+        </a>
+        {whatsappNumber.length >= 8 && whatsappNumber.length <= 15 && (
+          <a
+            href={`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(
+              "Hola, necesito ayuda con goDocumento."
+            )}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm hover:bg-emerald-50"
+          >
+            <MessageCircle className="h-8 w-8 text-emerald-600" />
+            <div>
+              <p className="text-sm font-bold text-slate-900">WhatsApp de soporte</p>
+              <p className="text-xs text-slate-500">Escríbenos y te ayudamos</p>
+            </div>
+          </a>
+        )}
       </div>
 
-      <div className="rounded-3xl bg-brand-50 p-5 text-center space-y-2">
-        <Headphones className="mx-auto h-9 w-9 text-brand-700" />
-        <p className="text-base font-extrabold text-slate-900">¿Necesitas ayuda?</p>
-        <p className="text-xs text-slate-600">Estamos aquí para ayudarte con tu cuenta o empresa.</p>
-      </div>
+      {/* Contact Support Form */}
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
+      >
+        <div className="flex items-center gap-2.5">
+          <Headphones className="h-5 w-5 text-brand-700" />
+          <h2 className="text-base font-bold text-slate-900">¿Necesitas ayuda? Escríbenos</h2>
+        </div>
+
+        <input
+          type="email"
+          required
+          placeholder="Tu correo de contacto"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          className="input-field text-sm"
+        />
+        <input
+          type="text"
+          required
+          minLength={4}
+          placeholder="Asunto (ej. Problema con conversión o empresa)"
+          value={subject}
+          onChange={(e) => setSubject(e.target.value)}
+          className="input-field text-sm"
+        />
+        <textarea
+          required
+          minLength={10}
+          rows={3}
+          placeholder="Describe tu consulta..."
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          className="input-field text-sm"
+        />
+
+        {sent && (
+          <div className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            Ticket enviado correctamente. Te responderemos pronto.
+          </div>
+        )}
+        {error && (
+          <p className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+            {error}
+          </p>
+        )}
+
+        <button type="submit" className="btn-primary w-full text-sm">
+          <Send className="h-4 w-4" />
+          Enviar consulta
+        </button>
+      </form>
+
+      {tickets.length > 0 && (
+        <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm space-y-2">
+          <h3 className="text-sm font-bold text-slate-900">Tus consultas recientes</h3>
+          {tickets.map((t) => (
+            <div
+              key={t.id}
+              className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs"
+            >
+              <span className="font-semibold text-slate-800">{t.subject}</span>
+              <span className="rounded-full bg-brand-50 px-2.5 py-0.5 font-bold text-brand-700">
+                {t.status}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

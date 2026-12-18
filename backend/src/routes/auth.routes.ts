@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { env } from "../config/env";
+import { env, isProd } from "../config/env";
 import { hashPassword, sha256, verifyPassword } from "../lib/crypto";
 import {
   createGoogleAuthUrl,
@@ -9,7 +9,7 @@ import {
 } from "../lib/google";
 import { verifyRefreshToken } from "../lib/jwt";
 import { prisma } from "../lib/prisma";
-import { revokeSessionInCache } from "../lib/redis";
+import { redis, revokeSessionInCache } from "../lib/redis";
 import { requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
 import { recordAuditLog } from "../services/audit";
@@ -620,6 +620,8 @@ router.get("/me", requireAuth, async (req, res) => {
         googleVerified: true,
         googleEmail: true,
         emailVerifiedAt: true,
+        notificationsEnabled: true,
+        expiryAlertsEnabled: true,
         role: true,
         createdAt: true,
         subscription: {
@@ -647,6 +649,8 @@ router.get("/me", requireAuth, async (req, res) => {
       googleVerified: user.googleVerified,
       googleEmail: user.googleEmail,
       emailVerifiedAt: user.emailVerifiedAt,
+      notificationsEnabled: user.notificationsEnabled,
+      expiryAlertsEnabled: user.expiryAlertsEnabled,
       role: user.role,
       createdAt: user.createdAt,
     },
@@ -706,7 +710,7 @@ router.get("/devices", requireAuth, async (req, res) => {
 });
 
 router.post("/devices/:deviceId/revoke", requireAuth, async (req, res) => {
-  const targetDeviceId = req.params.deviceId;
+  const targetDeviceId = String(req.params.deviceId);
   const userId = req.auth!.userId;
 
   await prisma.$transaction([
@@ -794,6 +798,137 @@ router.post("/change-password", requireAuth, async (req, res) => {
   });
 
   res.json({ ok: true, message: "Contraseña actualizada y sesiones anteriores cerradas." });
+});
+
+const updateProfileSchema = z.object({
+  fullName: z.string().trim().min(2).max(150).optional(),
+  notificationsEnabled: z.boolean().optional(),
+  expiryAlertsEnabled: z.boolean().optional(),
+});
+
+router.put("/profile", requireAuth, async (req, res) => {
+  const parsed = updateProfileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "VALIDATION_ERROR", message: "Datos de perfil inválidos." });
+    return;
+  }
+
+  const updated = await prisma.user.update({
+    where: { id: req.auth!.userId },
+    data: parsed.data,
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      notificationsEnabled: true,
+      expiryAlertsEnabled: true,
+    },
+  });
+
+  res.json({ user: updated });
+});
+
+const forgotSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+});
+
+router.post("/forgot-password", authLimiter, async (req, res) => {
+  const parsed = forgotSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "VALIDATION_ERROR", message: "Correo electrónico inválido." });
+    return;
+  }
+
+  const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
+  let devCode: string | undefined;
+
+  if (user) {
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    await redis.set(`pw_reset:${user.email}`, sha256(code), "EX", 900);
+    await recordAuditLog({
+      userId: user.id,
+      deviceId: req.device!.id,
+      action: "PASSWORD_RESET_REQUESTED",
+      ipAddress: req.device!.ipAddress,
+      userAgent: req.device!.userAgent,
+    });
+    if (!isProd) {
+      devCode = code;
+    }
+  }
+
+  res.json({
+    ok: true,
+    message:
+      "Si el correo existe en goDocumento, hemos generado un código de recuperación válido por 15 minutos.",
+    ...(devCode ? { devPreviewCode: devCode } : {}),
+  });
+});
+
+const resetSchema = z.object({
+  email: z.string().trim().email().toLowerCase(),
+  code: z.string().trim().length(6, "El código debe tener 6 dígitos"),
+  newPassword: z
+    .string()
+    .min(8)
+    .max(128)
+    .regex(/[A-Za-z]/)
+    .regex(/[0-9]/),
+});
+
+router.post("/reset-password", authLimiter, async (req, res) => {
+  const parsed = resetSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "VALIDATION_ERROR",
+      message: "Verifica el correo, código de 6 dígitos y la nueva contraseña.",
+    });
+    return;
+  }
+
+  const storedHash = await redis.get(`pw_reset:${parsed.data.email}`);
+  if (!storedHash || storedHash !== sha256(parsed.data.code)) {
+    res.status(400).json({
+      error: "INVALID_RESET_CODE",
+      message: "Código inválido o expirado.",
+    });
+    return;
+  }
+
+  const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
+  if (!user) {
+    res.status(404).json({ error: "NOT_FOUND" });
+    return;
+  }
+
+  await redis.del(`pw_reset:${parsed.data.email}`);
+  const newHash = await hashPassword(parsed.data.newPassword);
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: newHash,
+        tokenVersion: { increment: 1 },
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+      },
+    }),
+    prisma.refreshSession.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date(), revokedReason: "PASSWORD_RESET" },
+    }),
+  ]);
+
+  await recordAuditLog({
+    userId: user.id,
+    deviceId: req.device!.id,
+    action: "PASSWORD_RESET_COMPLETED",
+    ipAddress: req.device!.ipAddress,
+    userAgent: req.device!.userAgent,
+  });
+
+  res.json({ ok: true, message: "Contraseña restablecida. Ya puedes iniciar sesión." });
 });
 
 export default router;

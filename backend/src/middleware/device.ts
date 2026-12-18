@@ -58,6 +58,11 @@ export async function ensureDeviceContext(
   res: Response,
   next: NextFunction
 ): Promise<void> {
+  if (req.path === "/plans/webhook") {
+    next();
+    return;
+  }
+
   try {
     const userAgent = (req.headers["user-agent"] || "unknown").slice(0, 512);
     const ipAddress = getClientIp(req);

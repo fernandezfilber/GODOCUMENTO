@@ -1,16 +1,18 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Crown } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
-import { apiFetch, ApiError } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface PlanCatalogItem {
   id: string;
   code: string;
   name: string;
   pricePen: number;
+  annualPricePen: number;
   maxContractsPerMonth: number;
   maxConversionsPerMonth: number;
   maxStorageBytes: number;
@@ -19,15 +21,22 @@ interface PlanCatalogItem {
   isPopular: boolean;
 }
 
+interface UserPlanPayment {
+  status: "PENDING" | "APPROVED" | "REJECTED" | "REFUNDED";
+  plan: { name: string };
+  billingPeriod: "MONTHLY" | "ANNUAL";
+}
+
 const FALLBACK_PLANS: PlanCatalogItem[] = [
   {
     id: "1",
     code: "FREE",
     name: "Gratis",
     pricePen: 0,
-    maxContractsPerMonth: 3,
-    maxConversionsPerMonth: 5,
-    maxStorageBytes: 100 * 1024 * 1024,
+    annualPricePen: 0,
+    maxContractsPerMonth: 2,
+    maxConversionsPerMonth: 3,
+    maxStorageBytes: 0,
     hasWatermark: true,
     customBranding: false,
     isPopular: false,
@@ -37,6 +46,7 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     code: "PERSONAL",
     name: "Personal",
     pricePen: 19.9,
+    annualPricePen: 191.04,
     maxContractsPerMonth: 30,
     maxConversionsPerMonth: 50,
     maxStorageBytes: 2 * 1024 * 1024 * 1024,
@@ -49,6 +59,7 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     code: "PRO",
     name: "Profesional",
     pricePen: 39.9,
+    annualPricePen: 383.04,
     maxContractsPerMonth: 150,
     maxConversionsPerMonth: 200,
     maxStorageBytes: 10 * 1024 * 1024 * 1024,
@@ -61,6 +72,7 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
     code: "ENTERPRISE",
     name: "Empresa",
     pricePen: 79.9,
+    annualPricePen: 767.04,
     maxContractsPerMonth: 1000,
     maxConversionsPerMonth: 1000,
     maxStorageBytes: 50 * 1024 * 1024 * 1024,
@@ -72,18 +84,93 @@ const FALLBACK_PLANS: PlanCatalogItem[] = [
 
 export default function PlansPage() {
   const router = useRouter();
-  const { plan: activePlan, isAuthenticated, refreshSession } = useAuth();
+  const { plan: activePlan, isAuthenticated, isLoading, refreshSession, user } = useAuth();
   const [plans, setPlans] = useState<PlanCatalogItem[]>(FALLBACK_PLANS);
+  const [billingPeriod, setBillingPeriod] = useState<"MONTHLY" | "ANNUAL">("MONTHLY");
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
     apiFetch<{ plans: PlanCatalogItem[] }>("/plans")
       .then((res) => {
-        if (res.plans.length > 0) setPlans(res.plans);
+        if (active && res.plans.length > 0) setPlans(res.plans);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (active) {
+          setError(
+            err instanceof ApiError
+              ? err.message
+              : "No se pudieron cargar los planes. Se muestran precios de referencia."
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const checkoutResult = params.get("payment");
+    const reference = params.get("external_reference");
+
+    if (checkoutResult === "failure") {
+      setMessage("El pago no se completó. No se activó ningún plan.");
+      return;
+    }
+    if (checkoutResult === "pending") {
+      setMessage("El pago está pendiente de confirmación de Mercado Pago.");
+      return;
+    }
+    if (checkoutResult !== "success") return;
+    if (isLoading) return;
+    if (!reference || !isAuthenticated) {
+      setMessage("Pago recibido. Inicia sesión para consultar la activación del plan.");
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    const checkPayment = async () => {
+      try {
+        const result = await apiFetch<{ payment: UserPlanPayment }>(
+          `/plans/payments/${encodeURIComponent(reference)}`
+        );
+        if (cancelled) return;
+        if (result.payment.status === "APPROVED") {
+          setMessage(
+            `${result.payment.plan.name} ${
+              result.payment.billingPeriod === "ANNUAL" ? "anual" : "mensual"
+            } activado correctamente.`
+          );
+          await refreshSession();
+          return;
+        }
+        if (result.payment.status === "REJECTED") {
+          setMessage("El pago fue rechazado. No se activó ningún plan.");
+          return;
+        }
+        attempts += 1;
+        setMessage("Pago recibido; esperando la confirmación segura de Mercado Pago...");
+        if (attempts < 8) timer = setTimeout(checkPayment, 2000);
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof ApiError ? err.message : "No se pudo consultar el estado del pago."
+          );
+        }
+      }
+    };
+    void checkPayment();
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [isAuthenticated, isLoading, refreshSession]);
 
   const handleSelectPlan = async (planCode: string) => {
     if (!isAuthenticated) {
@@ -92,15 +179,25 @@ export default function PlansPage() {
     }
     setSwitching(planCode);
     setMessage(null);
+    setError(null);
     try {
-      const res = await apiFetch<{ plan: PlanCatalogItem }>("/plans/select", {
+      if (planCode === "FREE") {
+        await apiFetch("/plans/select", {
+          method: "POST",
+          body: JSON.stringify({ planCode }),
+        });
+        await refreshSession();
+        setMessage("Plan Gratis activado.");
+        return;
+      }
+
+      const checkout = await apiFetch<{ checkoutUrl: string }>("/plans/checkout", {
         method: "POST",
-        body: JSON.stringify({ planCode }),
+        body: JSON.stringify({ planCode, billingPeriod }),
       });
-      await refreshSession();
-      setMessage(`Plan actualizado a ${res.plan.name}.`);
+      window.location.assign(checkout.checkoutUrl);
     } catch (err) {
-      setMessage(err instanceof ApiError ? err.message : "No se pudo cambiar de plan.");
+      setError(err instanceof ApiError ? err.message : "No se pudo iniciar el pago.");
     } finally {
       setSwitching(null);
     }
@@ -111,23 +208,57 @@ export default function PlansPage() {
       <div>
         <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Planes Premium</h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Comienza gratis y amplía contratos, conversiones y almacenamiento cuando lo necesites
+          Amplía contratos, conversiones y almacenamiento con pagos seguros mediante Mercado Pago.
+          Los periodos son prepagados y no se renuevan automáticamente.
         </p>
       </div>
 
       {message && (
-        <div className="rounded-2xl bg-brand-50 px-4 py-3 text-sm font-semibold text-brand-800">
+        <div className="rounded-2xl bg-brand-50 px-4 py-3 text-sm font-semibold text-brand-800" role="status">
           {message}
         </div>
       )}
+      {error && (
+        <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:justify-between">
+        <span className="text-sm font-bold text-slate-800">Elige tu periodo</span>
+        <div className="grid w-full grid-cols-2 rounded-xl bg-slate-100 p-1 sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setBillingPeriod("MONTHLY")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold ${
+              billingPeriod === "MONTHLY" ? "bg-white text-brand-700 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            Mensual
+          </button>
+          <button
+            type="button"
+            onClick={() => setBillingPeriod("ANNUAL")}
+            className={`rounded-lg px-4 py-2 text-xs font-bold ${
+              billingPeriod === "ANNUAL" ? "bg-white text-brand-700 shadow-sm" : "text-slate-600"
+            }`}
+          >
+            Anual · 20% menos
+          </button>
+        </div>
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {plans.map((p) => {
           const isCurrent = activePlan?.code === p.code;
           const storageLabel =
-            p.maxStorageBytes >= 1024 * 1024 * 1024
+            p.maxStorageBytes === 0
+              ? "Sin almacenamiento"
+              : p.maxStorageBytes >= 1024 * 1024 * 1024
               ? `${Math.round(p.maxStorageBytes / (1024 * 1024 * 1024))} GB`
               : `${Math.round(p.maxStorageBytes / (1024 * 1024))} MB`;
+          const selectedPrice = billingPeriod === "ANNUAL" ? p.annualPricePen : p.pricePen;
+          const priceSuffix = billingPeriod === "ANNUAL" ? "/ año" : "/ mes";
 
           return (
             <div
@@ -146,9 +277,17 @@ export default function PlansPage() {
                 <div>
                   <h2 className="text-base font-extrabold text-slate-900">{p.name}</h2>
                   <p className="mt-2 text-2xl font-extrabold text-brand-700">
-                    S/ {p.pricePen.toFixed(2)}
-                    <span className="text-xs font-medium text-slate-500"> / mes</span>
+                    S/ {selectedPrice.toFixed(2)}
+                    <span className="text-xs font-medium text-slate-500"> {priceSuffix}</span>
                   </p>
+                  {billingPeriod === "ANNUAL" && p.pricePen > 0 && (
+                    <p className="text-xs text-slate-500">Cobro anual con 20% de descuento</p>
+                  )}
+                  {p.code === "FREE" && (
+                    <p className="text-xs text-slate-500">
+                      Sin biblioteca: las conversiones se descargan durante 24 horas.
+                    </p>
+                  )}
                 </div>
 
                 <ul className="space-y-2 text-xs text-slate-700">
@@ -158,7 +297,7 @@ export default function PlansPage() {
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="h-4 w-4 text-emerald-600" />
-                    {p.maxConversionsPerMonth} conversiones
+                    {p.maxConversionsPerMonth} conversiones/mes
                   </li>
                   <li className="flex items-center gap-2">
                     <Check className="h-4 w-4 text-emerald-600" />
@@ -177,7 +316,7 @@ export default function PlansPage() {
                 onClick={() => handleSelectPlan(p.code)}
                 className={`mt-5 w-full rounded-2xl py-3 text-sm font-bold transition ${
                   isCurrent
-                    ? "bg-emerald-50 text-emerald-700 cursor-default"
+                    ? "cursor-default bg-emerald-50 text-emerald-700"
                     : p.isPopular
                     ? "bg-brand-700 text-white hover:bg-brand-800"
                     : "border border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
@@ -186,13 +325,24 @@ export default function PlansPage() {
                 {isCurrent
                   ? "Plan actual"
                   : switching === p.code
-                  ? "Activando..."
-                  : "Seleccionar"}
+                  ? "Conectando..."
+                  : p.code === "FREE"
+                  ? "Usar plan gratis"
+                  : `Pagar con Mercado Pago`}
               </button>
             </div>
           );
         })}
       </div>
+
+      {user?.role === "ADMIN" && (
+        <Link
+          href="/administracion"
+          className="inline-flex rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-brand-700 hover:bg-brand-50"
+        >
+          Administrar usuarios y suscripciones
+        </Link>
+      )}
     </div>
   );
 }

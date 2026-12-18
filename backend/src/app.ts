@@ -10,6 +10,8 @@ import contractsRoutes from "./routes/contracts.routes";
 import conversionsRoutes from "./routes/conversions.routes";
 import filesRoutes from "./routes/files.routes";
 import plansRoutes from "./routes/plans.routes";
+import subscriptionsRoutes from "./routes/subscriptions.routes";
+import supportRoutes from "./routes/support.routes";
 
 export function createApp() {
   const app = express();
@@ -52,7 +54,9 @@ export function createApp() {
   app.use("/api/company", companyRoutes);
   app.use("/api/files", filesRoutes);
   app.use("/api/conversions", conversionsRoutes);
+  app.use("/api/plans", subscriptionsRoutes);
   app.use("/api/plans", plansRoutes);
+  app.use("/api/support", supportRoutes);
 
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error("[API Error]", err);

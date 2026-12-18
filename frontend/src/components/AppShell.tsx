@@ -16,6 +16,7 @@ import {
   Laptop,
   RefreshCw,
   ShieldCheck,
+  Shield,
   User,
   Wrench,
 } from "lucide-react";
@@ -63,6 +64,10 @@ const SIDEBAR_GROUPS = [
       { href: "/ayuda", label: "Centro de Ayuda", icon: HelpCircle },
     ],
   },
+  {
+    title: "Administración",
+    items: [{ href: "/administracion", label: "Usuarios y planes", icon: Shield }],
+  },
 ];
 
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
@@ -109,7 +114,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 pb-4 space-y-5">
-          {SIDEBAR_GROUPS.map((group) => (
+          {SIDEBAR_GROUPS.filter(
+            (group) => group.title !== "Administración" || user?.role === "ADMIN"
+          ).map((group) => (
             <div key={group.title}>
               <p className="px-3 mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-400">
                 {group.title}

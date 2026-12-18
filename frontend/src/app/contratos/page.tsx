@@ -40,6 +40,7 @@ export default function ContractsPage() {
   const [contracts, setContracts] = useState<ContractItem[]>([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest">("newest");
   const [showFilters, setShowFilters] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -49,12 +50,13 @@ export default function ContractsPage() {
     const params = new URLSearchParams();
     if (search.trim()) params.set("q", search.trim());
     if (statusFilter !== "ALL") params.set("status", statusFilter);
+    params.set("sort", sortOrder);
 
     apiFetch<{ contracts: ContractItem[] }>(`/contracts?${params.toString()}`)
       .then((res) => setContracts(res.contracts))
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [isAuthenticated, search, statusFilter]);
+  }, [isAuthenticated, search, statusFilter, sortOrder]);
 
   return (
     <div className="space-y-5">
@@ -75,7 +77,6 @@ export default function ContractsPage() {
         title="Accede a tu biblioteca de contratos"
         description="Inicia sesión o regístrate para ver tus contratos guardados y generar nuevos documentos."
       >
-        {/* Search + collapsible filter panel (mobile-first rule) */}
         <div className="space-y-3">
           <div className="flex gap-2">
             <div className="relative flex-1">
@@ -99,8 +100,8 @@ export default function ContractsPage() {
             </button>
           </div>
 
-          {showFilters && (
-            <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {[
                 { key: "ALL", label: "Todos" },
                 { key: "SIGNED", label: "Firmados" },
@@ -111,20 +112,31 @@ export default function ContractsPage() {
                   key={opt.key}
                   type="button"
                   onClick={() => setStatusFilter(opt.key)}
-                  className={`rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
                     statusFilter === opt.key
                       ? "bg-brand-700 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
                   }`}
                 >
                   {opt.label}
                 </button>
               ))}
             </div>
-          )}
+
+            {(showFilters || true) && (
+              <select
+                value={sortOrder}
+                onChange={(e) => setSortOrder(e.target.value as "newest" | "oldest")}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700"
+                aria-label="Ordenar contratos"
+              >
+                <option value="newest">Recientes</option>
+                <option value="oldest">Más antiguos</option>
+              </select>
+            )}
+          </div>
         </div>
 
-        {/* Mobile-first Cards instead of wide tables */}
         {loading ? (
           <div className="py-12 text-center text-sm text-slate-500">Cargando contratos...</div>
         ) : contracts.length === 0 ? (

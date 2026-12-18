@@ -4,8 +4,10 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Bell,
   CheckCircle2,
   Crown,
+  Edit3,
   KeyRound,
   Laptop,
   LogOut,
@@ -30,6 +32,11 @@ export default function AccountPage() {
   const router = useRouter();
   const { user, plan, isAuthenticated, logout, refreshSession } = useAuth();
   const [devices, setDevices] = useState<UserDeviceItem[]>([]);
+  const [fullName, setFullName] = useState("");
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [expiryAlertsEnabled, setExpiryAlertsEnabled] = useState(true);
+  const [profileMsg, setProfileMsg] = useState<string | null>(null);
+
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [pwMsg, setPwMsg] = useState<string | null>(null);
@@ -46,6 +53,33 @@ export default function AccountPage() {
       loadDevices();
     }
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (user) {
+      setFullName(user.fullName || "");
+      const u = user as unknown as {
+        notificationsEnabled?: boolean;
+        expiryAlertsEnabled?: boolean;
+      };
+      if (typeof u.notificationsEnabled === "boolean") {
+        setNotificationsEnabled(u.notificationsEnabled);
+      }
+      if (typeof u.expiryAlertsEnabled === "boolean") {
+        setExpiryAlertsEnabled(u.expiryAlertsEnabled);
+      }
+    }
+  }, [user]);
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileMsg(null);
+    await apiFetch("/auth/profile", {
+      method: "PUT",
+      body: JSON.stringify({ fullName, notificationsEnabled, expiryAlertsEnabled }),
+    });
+    await refreshSession();
+    setProfileMsg("Perfil y notificaciones actualizados.");
+  };
 
   const handleRevokeDevice = async (deviceId: string, isCurrent: boolean) => {
     await apiFetch(`/auth/devices/${deviceId}/revoke`, { method: "POST" });
@@ -79,7 +113,7 @@ export default function AccountPage() {
       <div>
         <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Mi Cuenta y Seguridad</h1>
         <p className="text-xs sm:text-sm text-slate-500">
-          Gestiona tu perfil, dispositivos reconocidos y sesiones activas
+          Gestiona tu perfil, notificaciones, dispositivos reconocidos y sesiones activas
         </p>
       </div>
 
@@ -89,6 +123,15 @@ export default function AccountPage() {
       >
         {user && (
           <div className="space-y-4">
+            {user.role === "ADMIN" && (
+              <Link
+                href="/administracion"
+                className="flex items-center justify-between rounded-2xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm font-bold text-brand-800"
+              >
+                Administración de usuarios y suscripciones
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
             {/* Profile Summary */}
             <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex items-center gap-3.5">
@@ -124,6 +167,60 @@ export default function AccountPage() {
                 Cambiar plan
               </Link>
             </div>
+
+            {/* Edit Profile & Notifications */}
+            <form
+              onSubmit={handleSaveProfile}
+              className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm space-y-3"
+            >
+              <div className="flex items-center gap-2">
+                <Edit3 className="h-5 w-5 text-brand-700" />
+                <h2 className="text-base font-bold text-slate-900">Editar perfil y notificaciones</h2>
+              </div>
+
+              <input
+                type="text"
+                required
+                minLength={2}
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Nombre completo"
+                className="input-field text-sm"
+              />
+
+              <label className="flex items-center justify-between rounded-2xl bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-700 cursor-pointer">
+                <span className="flex items-center gap-2">
+                  <Bell className="h-4 w-4 text-brand-700" />
+                  Notificaciones de firmas y conversiones
+                </span>
+                <input
+                  type="checkbox"
+                  checked={notificationsEnabled}
+                  onChange={(e) => setNotificationsEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded text-brand-700"
+                />
+              </label>
+
+              <label className="flex items-center justify-between rounded-2xl bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-700 cursor-pointer">
+                <span>Alertas de contratos próximos a vencer</span>
+                <input
+                  type="checkbox"
+                  checked={expiryAlertsEnabled}
+                  onChange={(e) => setExpiryAlertsEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded text-brand-700"
+                />
+              </label>
+
+              {profileMsg && (
+                <p className="rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+                  {profileMsg}
+                </p>
+              )}
+
+              <button type="submit" className="btn-secondary w-full text-sm">
+                Guardar preferencias
+              </button>
+            </form>
 
             {/* Recognized Devices Section */}
             <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">

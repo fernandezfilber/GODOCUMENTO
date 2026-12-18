@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
+import { calculatePrice } from "../lib/mercadoPago";
 import { requireAuth } from "../middleware/auth";
 import { recordAuditLog } from "../services/audit";
 import { currentPeriodKey } from "../services/session";
@@ -17,6 +18,7 @@ router.get("/", async (_req, res) => {
     plans: plans.map((p) => ({
       ...p,
       pricePen: Number(p.pricePen),
+      annualPricePen: calculatePrice(Number(p.pricePen), "ANNUAL"),
       maxStorageBytes: Number(p.maxStorageBytes),
     })),
   });
@@ -67,7 +69,7 @@ router.get("/stats", requireAuth, async (req, res) => {
 });
 
 const selectPlanSchema = z.object({
-  planCode: z.enum(["FREE", "PERSONAL", "PRO", "ENTERPRISE"]),
+  planCode: z.literal("FREE"),
 });
 
 router.post("/select", requireAuth, async (req, res) => {
@@ -78,7 +80,7 @@ router.post("/select", requireAuth, async (req, res) => {
   }
 
   const plan = await prisma.plan.findUnique({ where: { code: parsed.data.planCode } });
-  if (!plan) {
+  if (!plan || Number(plan.pricePen) !== 0) {
     res.status(404).json({ error: "NOT_FOUND", message: "Plan no encontrado." });
     return;
   }

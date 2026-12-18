@@ -8,9 +8,9 @@ async function main() {
       code: "FREE",
       name: "Gratis",
       pricePen: 0,
-      maxContractsPerMonth: 3,
-      maxConversionsPerMonth: 5,
-      maxStorageBytes: BigInt(100 * 1024 * 1024), // 100 MB
+      maxContractsPerMonth: 2,
+      maxConversionsPerMonth: 3,
+      maxStorageBytes: BigInt(0),
       hasWatermark: true,
       customBranding: false,
       electronicSignature: true,

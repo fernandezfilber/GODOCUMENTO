@@ -118,6 +118,14 @@ export default function LoginPage() {
         <GoogleAuthButton label="Continuar con Google verificado" />
 
         <div className="text-center space-y-2 pt-1 text-sm">
+          <p>
+            <Link
+              href="/olvide-contrasena"
+              className="text-xs font-semibold text-brand-700 hover:underline"
+            >
+              ¿Olvidaste tu contraseña?
+            </Link>
+          </p>
           <p className="text-slate-500">
             ¿No tienes cuenta?{" "}
             <Link href="/registro" className="font-bold text-brand-700 hover:underline">

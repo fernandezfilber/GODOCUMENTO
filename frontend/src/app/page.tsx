@@ -64,7 +64,7 @@ export default function HomePage() {
             <p className="mt-1 text-sm text-brand-100">
               {isAuthenticated
                 ? `Plan ${plan?.name || "Gratis"} · ${usage?.contractsGenerated ?? 0}/${
-                    plan?.maxContractsPerMonth ?? 3
+                    plan?.maxContractsPerMonth ?? 2
                   } contratos usados este mes`
                 : "Crea, firma, organiza y convierte documentos desde tu móvil o PC"}
             </p>

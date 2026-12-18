@@ -1,7 +1,12 @@
+import fs from "fs";
+import path from "path";
 import { Router } from "express";
 import { z } from "zod";
+import { env } from "../config/env";
+import { randomToken } from "../lib/crypto";
 import { prisma } from "../lib/prisma";
 import { requireAuth } from "../middleware/auth";
+import { uploadMemory } from "../middleware/upload";
 import { recordAuditLog } from "../services/audit";
 
 const router = Router();
@@ -67,6 +72,81 @@ router.put("/", requireAuth, async (req, res) => {
   });
 
   res.json({ company });
+});
+
+router.post("/logo", requireAuth, uploadMemory.single("logo"), async (req, res) => {
+  const file = req.file;
+  if (!file || !["image/png", "image/jpeg", "image/jpg"].includes(file.mimetype)) {
+    res.status(400).json({
+      error: "INVALID_LOGO",
+      message: "Sube una imagen JPG o PNG válida.",
+    });
+    return;
+  }
+
+  const subscription = await prisma.subscription.findUnique({
+    where: { userId: req.auth!.userId },
+    include: { plan: { select: { maxStorageBytes: true } } },
+  });
+  if (
+    !subscription ||
+    subscription.status !== "ACTIVE" ||
+    subscription.plan.maxStorageBytes <= BigInt(0)
+  ) {
+    res.status(403).json({
+      error: "STORAGE_UNAVAILABLE",
+      message: "El plan Gratis no incluye almacenamiento para logos.",
+    });
+    return;
+  }
+
+  const logosDir = path.resolve(env.STORAGE_DIR, "logos");
+  await fs.promises.mkdir(logosDir, { recursive: true });
+  const ext = file.mimetype === "image/png" ? ".png" : ".jpg";
+  const fileName = `${req.auth!.userId}-${randomToken(6)}${ext}`;
+  await fs.promises.writeFile(path.join(logosDir, fileName), file.buffer);
+
+  const company = await prisma.company.update({
+    where: { userId: req.auth!.userId },
+    data: { logoUrl: fileName },
+  });
+
+  res.json({ company, logoUrl: `/api/company/logo` });
+});
+
+router.get("/logo", requireAuth, async (req, res) => {
+  const subscription = await prisma.subscription.findUnique({
+    where: { userId: req.auth!.userId },
+    include: { plan: { select: { maxStorageBytes: true } } },
+  });
+  if (
+    !subscription ||
+    subscription.status !== "ACTIVE" ||
+    subscription.plan.maxStorageBytes <= BigInt(0)
+  ) {
+    res.status(403).json({
+      error: "STORAGE_UNAVAILABLE",
+      message: "El plan Gratis no incluye almacenamiento para logos.",
+    });
+    return;
+  }
+
+  const company = await prisma.company.findUnique({
+    where: { userId: req.auth!.userId },
+  });
+
+  if (!company?.logoUrl) {
+    res.status(404).json({ error: "NO_LOGO" });
+    return;
+  }
+
+  const fullPath = path.resolve(env.STORAGE_DIR, "logos", path.basename(company.logoUrl));
+  if (!fs.existsSync(fullPath)) {
+    res.status(404).json({ error: "LOGO_MISSING" });
+    return;
+  }
+
+  res.sendFile(fullPath);
 });
 
 export default router;

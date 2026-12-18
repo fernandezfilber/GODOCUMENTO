@@ -6,7 +6,10 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().default(4000),
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
+  DATABASE_URL: z
+    .string()
+    .min(1, "DATABASE_URL is required")
+    .default("mysql://godoc_app:godoc_app_change_me_2026@localhost:3306/godocumento"),
   REDIS_URL: z.string().default("redis://localhost:6379"),
   FRONTEND_URL: z.string().default("http://localhost:3000"),
   JWT_ACCESS_SECRET: z
@@ -31,6 +34,10 @@ const envSchema = z.object({
     .string()
     .optional()
     .default("http://localhost:4000/api/auth/google/callback"),
+  ADMIN_EMAILS: z.string().default(""),
+  MERCADO_PAGO_ACCESS_TOKEN: z.string().optional().default(""),
+  MERCADO_PAGO_WEBHOOK_SECRET: z.string().optional().default(""),
+  MERCADO_PAGO_WEBHOOK_URL: z.string().optional().default(""),
   STORAGE_DIR: z.string().default("./storage"),
 });
 

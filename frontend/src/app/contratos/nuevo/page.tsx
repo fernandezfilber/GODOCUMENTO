@@ -392,7 +392,7 @@ export default function NewContractPage() {
                 <h2 className="text-base font-bold text-slate-900">Confirmar y generar PDF</h2>
                 <p className="text-xs text-slate-500">
                   Consumo actual: {usage?.contractsGenerated ?? 0} de{" "}
-                  {plan?.maxContractsPerMonth ?? 3} contratos este mes
+                  {plan?.maxContractsPerMonth ?? 2} contratos este mes
                 </p>
               </div>
             </div>

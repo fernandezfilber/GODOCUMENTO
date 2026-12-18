@@ -2,10 +2,18 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { CheckCircle2, FileSpreadsheet, FileText, Presentation, RefreshCw, UploadCloud } from "lucide-react";
+import {
+  CheckCircle2,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Presentation,
+  RefreshCw,
+  UploadCloud,
+} from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { useAuth } from "@/context/AuthContext";
-import { apiFetch, ApiError } from "@/lib/api";
+import { API_BASE_URL, apiFetch, ApiError } from "@/lib/api";
 import { createIdempotencyKey } from "@/lib/device";
 
 interface ConversionJobItem {
@@ -13,6 +21,8 @@ interface ConversionJobItem {
   tool: string;
   inputFileName: string;
   outputFileName: string;
+  outputStorageKey?: string | null;
+  expiresAt?: string | null;
   status: string;
   createdAt: string;
 }
@@ -48,7 +58,7 @@ export default function ConverterPage() {
   const [jobs, setJobs] = useState<ConversionJobItem[]>([]);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [lastJob, setLastJob] = useState<ConversionJobItem | null>(null);
   const idempotencyRef = useRef(createIdempotencyKey());
 
   useEffect(() => {
@@ -61,21 +71,22 @@ export default function ConverterPage() {
   const handleConvert = async () => {
     if (!selectedFile || processing) return;
     setError(null);
-    setSuccessMsg(null);
+    setLastJob(null);
     setProcessing(true);
+
     try {
+      const formData = new FormData();
+      formData.append("tool", selectedTool);
+      formData.append("files", selectedFile);
+
       const res = await apiFetch<{ job: ConversionJobItem }>("/conversions", {
         method: "POST",
         headers: { "Idempotency-Key": idempotencyRef.current },
-        body: JSON.stringify({
-          tool: selectedTool,
-          inputFileName: selectedFile.name,
-          inputSizeBytes: selectedFile.size || 102400,
-        }),
+        body: formData,
       });
 
       setJobs((prev) => [res.job, ...prev.filter((j) => j.id !== res.job.id)]);
-      setSuccessMsg(`Archivo convertido: ${res.job.outputFileName}`);
+      setLastJob(res.job);
       setSelectedFile(null);
       idempotencyRef.current = createIdempotencyKey();
       await refreshSession();
@@ -92,7 +103,7 @@ export default function ConverterPage() {
         <div>
           <h1 className="text-xl font-extrabold text-slate-900 sm:text-2xl">Convertidor de PDF</h1>
           <p className="text-xs sm:text-sm text-slate-500">
-            Convierte tus archivos PDF a otros formatos con límites seguros por cuenta
+            Convierte tus archivos PDF a Word, Excel o PowerPoint editables
           </p>
         </div>
         <Link href="/herramientas-pdf" className="text-xs font-bold text-brand-700 hover:underline">
@@ -108,9 +119,15 @@ export default function ConverterPage() {
           <div className="flex items-center justify-between rounded-2xl bg-brand-50 px-4 py-3 text-xs font-semibold text-brand-900">
             <span>Conversiones usadas este mes</span>
             <span>
-              {usage?.conversionsRun ?? 0} / {plan?.maxConversionsPerMonth ?? 5}
+              {usage?.conversionsRun ?? 0} / {plan?.maxConversionsPerMonth ?? 3}
             </span>
           </div>
+          {plan?.code === "FREE" && (
+            <p className="text-xs text-slate-600">
+              El plan Gratis incluye 3 conversiones al mes. Los resultados se pueden descargar
+              durante 24 horas y no se guardan en Mis Documentos.
+            </p>
+          )}
 
           <div className="space-y-2.5">
             {CONVERSION_OPTIONS.map((opt) => {
@@ -151,7 +168,9 @@ export default function ConverterPage() {
             <p className="text-sm font-bold text-slate-800">
               {selectedFile ? selectedFile.name : "Selecciona un archivo o arrastra aquí"}
             </p>
-            <p className="text-xs text-slate-500">PDF hasta 25 MB · Los PDF escaneados requieren OCR</p>
+            <p className="text-xs text-slate-500">
+              PDF hasta 25 MB · Tablas complejas o PDF escaneados pueden requerir revisión manual
+            </p>
             <input
               type="file"
               accept=".pdf,application/pdf"
@@ -166,10 +185,25 @@ export default function ConverterPage() {
           {error && (
             <p className="rounded-2xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p>
           )}
-          {successMsg && (
-            <div className="flex items-center gap-2 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
-              <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-              {successMsg}
+
+          {lastJob && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                <span>{lastJob.outputFileName}</span>
+                {lastJob.expiresAt && (
+                  <span className="text-xs font-medium">
+                    Disponible hasta {new Date(lastJob.expiresAt).toLocaleString("es-PE")}
+                  </span>
+                )}
+              </div>
+              <a
+                href={`${API_BASE_URL}/conversions/${lastJob.id}/download`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+              >
+                <Download className="h-4 w-4" />
+                Descargar resultado
+              </a>
             </div>
           )}
 
@@ -188,18 +222,36 @@ export default function ConverterPage() {
           <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
             <h2 className="text-sm font-bold text-slate-900">Conversiones recientes</h2>
             <div className="space-y-2">
-              {jobs.slice(0, 5).map((job) => (
+              {jobs.slice(0, 6).map((job) => (
                 <div
                   key={job.id}
-                  className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs"
+                  className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs"
                 >
-                  <div>
-                    <p className="font-bold text-slate-800">{job.outputFileName || job.inputFileName}</p>
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-slate-800">
+                      {job.outputFileName || job.inputFileName}
+                    </p>
                     <p className="text-slate-500">{job.tool.replaceAll("_", " ")}</p>
                   </div>
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-700">
-                    Listo
-                  </span>
+                  {job.outputStorageKey ? (
+                    <a
+                      href={`${API_BASE_URL}/conversions/${job.id}/download`}
+                      className="inline-flex items-center gap-1 rounded-lg bg-brand-50 px-2.5 py-1.5 font-bold text-brand-700 hover:bg-brand-100 shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Descargar
+                    </a>
+                  ) : (
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 font-bold ${
+                        job.expiresAt
+                          ? "bg-slate-100 text-slate-500"
+                          : "bg-emerald-100 text-emerald-700"
+                      }`}
+                    >
+                      {job.expiresAt ? "Descarga expirada" : "Listo"}
+                    </span>
+                  )}
                 </div>
               ))}
             </div>
