@@ -6,7 +6,7 @@ Plataforma SaaS mobile-first (navegación inferior en móviles + menú lateral e
 
 - **`backend/`**: API REST en Node.js + TypeScript + Express, ORM **Prisma** sobre **MySQL 8**, sesiones/locks/rate-limit en **Redis**, generación real de PDF (`pdfkit`) y verificación criptográfica de Google (`google-auth-library`).
 - **`frontend/`**: Aplicación **Next.js (App Router)** + Tailwind CSS con diseño adaptable móvil/escritorio y las 15 pantallas navegables del prototipo.
-- **`docker-compose.yml`**: Orquesta `mysql`, `redis`, `backend` y `frontend`.
+- **`docker-compose.yml`**: Despliega solo `backend` y `frontend` en producción. Reutiliza MySQL, Redis y Traefik existentes en la red externa `shared-infra`.
 
 ## Seguridad Implementada
 
@@ -24,48 +24,42 @@ Plataforma SaaS mobile-first (navegación inferior en móviles + menú lateral e
 5. **Rotación de Refresh Tokens con detección de reutilización**:
    - Si un refresh token ya rotado vuelve a presentarse, se revoca toda la familia de sesiones en MySQL y Redis.
 
-## Arranque con Docker
+## Producción: cómo desplegar y cómo funciona
 
-```bash
-cp .env.example .env
-# Configura los correos de administrador y las credenciales de Mercado Pago en .env
-docker compose up --build
-```
+Este proyecto tiene un solo archivo Compose. No declara ni crea servicios `mysql` o `redis`: se conecta a `mysql_central` y `redis_central`, que deben estar activos en la red Docker externa `shared-infra`. Traefik también debe estar conectado a esa red y tener el entrypoint `websecure` y el resolver TLS indicado en `.env`.
 
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:4000/health`
-
-## Despliegue de producción con MySQL en la nube
-
-La aplicación de producción se conecta al MySQL existente en `srv1622387.hstgr.cloud:3306`; no inicia un contenedor MySQL. No uses `root` desde la aplicación ni pongas su contraseña en archivos del proyecto. Como la contraseña administrativa se compartió durante la configuración, rótala en el panel del proveedor antes de publicar.
-
-1. En MySQL Workbench, conéctate como administrador y ejecuta [`database/provision.production.sql`](./database/provision.production.sql). Sustituye `APP_DB_PASSWORD` en ese script por una contraseña larga y exclusiva para `godoc_app`. Si el proveedor lo permite, limita el usuario a la IP saliente fija del servidor de la aplicación. En el panel del hosting, permite la conexión remota desde esa misma IP. Si Hostinger muestra nombres de base de datos o usuarios con prefijo de cuenta, usa esos nombres en el script y la URL de conexión.
-2. Copia `.env.production.example` como `.env.production` (en PowerShell: `Copy-Item .env.production.example .env.production`). Configura allí `DATABASE_URL` con el usuario `godoc_app`, su contraseña y la base `godocumento`; configura también los dominios HTTPS reales del frontend y API. Si la contraseña contiene caracteres reservados de URL, codifícala antes de colocarla en `DATABASE_URL`.
-3. Genera secretos nuevos para Redis, JWT y `PASSWORD_PEPPER`. No reutilices los valores del entorno local.
-4. Configura los orígenes HTTPS y la URL de callback de Google en Google Cloud, y coloca el mismo Client ID en `GOOGLE_CLIENT_ID` y `NEXT_PUBLIC_GOOGLE_CLIENT_ID`.
-5. Despliega detrás de un proxy HTTPS y ejecuta:
+1. En el servidor, copia `.env.example` a `.env` y completa los valores. `MYSQL_USER`, `MYSQL_PASSWORD` y `MYSQL_DATABASE` son los de la base existente; `REDIS_PASSWORD` debe coincidir con el Redis existente. No uses la contraseña root de MySQL. Si la contraseña MySQL contiene caracteres reservados en una URL, define `DATABASE_URL` con la contraseña codificada. Genera secretos exclusivos para JWT, cookie de dispositivo y `PASSWORD_PEPPER`.
+2. Verifica que `godocumento.es` y `api.godocumento.es` apunten al servidor. En Google Cloud, registra `https://godocumento.es` y `https://api.godocumento.es/api/auth/google/callback`.
+3. Revisa antes qué servicios va a iniciar Compose:
 
    ```bash
-   docker compose --env-file .env.production -f docker-compose.production.yml up -d --build
+   docker compose config --services
    ```
 
-El backend aplica el esquema Prisma y carga los planes/plantillas al arrancar. La base y el usuario de la aplicación reciben permisos únicamente sobre `godocumento`; la contraseña administrativa de MySQL solo se usa desde Workbench para aprovisionar esa base y ese usuario. Los puertos de la aplicación están publicados en `127.0.0.1` para que un proxy HTTPS del mismo servidor los exponga.
+   La salida debe ser únicamente `backend` y `frontend`. Despliega con:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+**Flujo:** Traefik recibe HTTPS y envía `godocumento.es` al frontend (puerto interno 3000) y `api.godocumento.es` al backend (puerto interno 4000). El backend llega a MySQL y Redis por los nombres `mysql_central` y `redis_central` dentro de `shared-infra`. No se publican puertos de MySQL ni Redis ni se crean volúmenes para ellos. Al iniciar, el backend ejecuta `prisma db push` y la carga inicial sobre la base existente.
 
 ## Inicio de sesión y verificación con Google
 
 1. En [Google Cloud Console](https://console.cloud.google.com/), crea o selecciona un proyecto y configura **Google Auth Platform**: completa la información de la aplicación y, mientras esté en modo de pruebas, añade tu cuenta en **Test users**.
 2. En **Clients**, crea un cliente OAuth de tipo **Web application**.
-3. En **Authorized JavaScript origins**, añade `http://localhost:3000`.
-4. En **Authorized redirect URIs**, añade `http://localhost:4000/api/auth/google/callback`.
+3. En **Authorized JavaScript origins**, añade `https://godocumento.es`.
+4. En **Authorized redirect URIs**, añade `https://api.godocumento.es/api/auth/google/callback`.
 5. Copia el ID de cliente y el secreto en el archivo `.env` de la raíz del proyecto:
 
    ```env
    GOOGLE_CLIENT_ID=tu-id-de-cliente.apps.googleusercontent.com
    GOOGLE_CLIENT_SECRET=tu-secreto-de-cliente
-   GOOGLE_REDIRECT_URI=http://localhost:4000/api/auth/google/callback
+   GOOGLE_REDIRECT_URI=https://api.godocumento.es/api/auth/google/callback
    NEXT_PUBLIC_GOOGLE_CLIENT_ID=tu-id-de-cliente.apps.googleusercontent.com
-   FRONTEND_URL=http://localhost:3000
-   NEXT_PUBLIC_API_URL=http://localhost:4000/api
+   FRONTEND_DOMAIN=godocumento.es
+   API_DOMAIN=api.godocumento.es
+   NEXT_PUBLIC_API_URL=https://api.godocumento.es/api
    ```
 
    `GOOGLE_CLIENT_ID` y `NEXT_PUBLIC_GOOGLE_CLIENT_ID` deben ser el mismo ID. El secreto solo se configura en el backend; no lo publiques ni lo agregues a `NEXT_PUBLIC_*`.
@@ -75,7 +69,7 @@ El backend aplica el esquema Prisma y carga los planes/plantillas al arrancar. L
    docker compose up -d --build
    ```
 
-En producción, registra también el origen HTTPS del frontend y la URL HTTPS exacta de callback del backend en Google Cloud, y actualiza `FRONTEND_URL`, `GOOGLE_REDIRECT_URI` y `NEXT_PUBLIC_API_URL` en el entorno de despliegue. Usa siempre el mismo host en el navegador (por ejemplo, no alternes `localhost` y `127.0.0.1`).
+Configura en Google Cloud los dominios HTTPS y el callback exacto que utiliza el despliegue.
 
 ## Planes, pagos y administración
 
