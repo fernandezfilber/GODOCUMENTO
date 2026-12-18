@@ -128,6 +128,9 @@ export async function findMercadoPagoPaymentByReference(
   searchUrl.searchParams.set("external_reference", externalReference);
   searchUrl.searchParams.set("sort", "date_created");
   searchUrl.searchParams.set("criteria", "desc");
+  searchUrl.searchParams.set("range", "date_created");
+  searchUrl.searchParams.set("begin_date", "NOW-12MONTHS");
+  searchUrl.searchParams.set("end_date", "NOW");
 
   const response = await fetch(searchUrl, {
     headers: { Authorization: `Bearer ${env.MERCADO_PAGO_ACCESS_TOKEN}` },

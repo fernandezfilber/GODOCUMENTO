@@ -38,9 +38,13 @@ describe("Mercado Pago payment lookup by reference", () => {
 
     expect(payment?.id).toBe(12345);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(String(fetchMock.mock.calls[0][0])).toContain(
-      "external_reference=reference-1"
-    );
+    const searchUrl = new URL(String(fetchMock.mock.calls[0][0]));
+    expect(searchUrl.searchParams.get("external_reference")).toBe("reference-1");
+    expect(searchUrl.searchParams.get("sort")).toBe("date_created");
+    expect(searchUrl.searchParams.get("criteria")).toBe("desc");
+    expect(searchUrl.searchParams.get("range")).toBe("date_created");
+    expect(searchUrl.searchParams.get("begin_date")).toBe("NOW-12MONTHS");
+    expect(searchUrl.searchParams.get("end_date")).toBe("NOW");
     expect(fetchMock.mock.calls[0][1]?.headers).toEqual({
       Authorization: "Bearer test-access-token",
     });
