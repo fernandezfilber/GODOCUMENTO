@@ -305,6 +305,67 @@ router.post("/payments/:reference/confirm", requireAuth, asyncRoute(async (req, 
   res.json({ status });
 }));
 
+router.post("/payments/confirm-by-id", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = z
+    .object({ paymentId: z.string().trim().regex(/^\d{1,30}$/) })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: "VALIDATION_ERROR",
+      message: "Ingresa el número de operación numérico de Mercado Pago.",
+    });
+    return;
+  }
+
+  let providerPayment: MercadoPagoPayment;
+  try {
+    providerPayment = await fetchMercadoPagoPayment(parsed.data.paymentId);
+  } catch {
+    res.status(502).json({
+      error: "PAYMENT_LOOKUP_FAILED",
+      message:
+        "Mercado Pago no pudo verificar ese número como ID de pago. Confirma el número en el detalle de la operación e inténtalo otra vez.",
+    });
+    return;
+  }
+
+  if (!providerPayment.external_reference) {
+    res.status(404).json({
+      error: "PAYMENT_NOT_LINKED",
+      message: "Ese pago no está asociado a una compra de goDocumento.",
+    });
+    return;
+  }
+
+  const localPayment = await prisma.subscriptionPayment.findFirst({
+    where: {
+      externalReference: providerPayment.external_reference,
+      userId: req.auth!.userId,
+    },
+    select: { id: true },
+  });
+  if (!localPayment) {
+    res.status(404).json({
+      error: "PAYMENT_NOT_LINKED",
+      message:
+        "El pago existe, pero no está asociado a una compra de esta cuenta de goDocumento. No se modificó ningún plan.",
+    });
+    return;
+  }
+
+  const status = await applyMercadoPagoPayment(providerPayment, {
+    ipAddress: req.device!.ipAddress,
+    userAgent: req.device!.userAgent,
+  });
+
+  res.json({
+    status,
+    providerStatus: providerPayment.status,
+    amount: providerPayment.transaction_amount,
+    currency: providerPayment.currency_id,
+  });
+}));
+
 router.post("/payments/reconcile-pending", requireAuth, asyncRoute(async (req, res) => {
   const pendingPayments = await prisma.subscriptionPayment.findMany({
     where: { userId: req.auth!.userId, status: "PENDING" },

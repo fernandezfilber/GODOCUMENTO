@@ -93,6 +93,7 @@ export default function PlansPage() {
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
   const [verifyingPayment, setVerifyingPayment] = useState(false);
+  const [paymentOperationId, setPaymentOperationId] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -268,6 +269,50 @@ export default function PlansPage() {
     }
   };
 
+  const handleVerifyPaymentOperation = async () => {
+    const paymentId = paymentOperationId.trim();
+    if (!/^\d{1,30}$/.test(paymentId)) {
+      setError("Ingresa el número de operación numérico que aparece en Mercado Pago.");
+      return;
+    }
+
+    setVerifyingPayment(true);
+    setError(null);
+    try {
+      const result = await apiFetch<{
+        status: string | null;
+        providerStatus: string;
+        amount: number;
+        currency: string;
+      }>("/plans/payments/confirm-by-id", {
+        method: "POST",
+        body: JSON.stringify({ paymentId }),
+      });
+
+      if (result.status === "APPROVED") {
+        setMessage("Pago aprobado y plan actualizado correctamente.");
+        window.sessionStorage.removeItem(PENDING_PAYMENT_REFERENCE_KEY);
+        await refreshSession();
+      } else if (result.providerStatus === "approved" && result.status === "REJECTED") {
+        setMessage(
+          `El pago fue aprobado, pero el monto o la moneda no coincide con la compra registrada (${result.amount.toFixed(2)} ${result.currency}). No se modificó el plan; contacta soporte.`
+        );
+      } else {
+        setMessage(
+          `Mercado Pago reporta el pago como "${result.providerStatus}". El plan se activa cuando el pago esté aprobado.`
+        );
+      }
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? err.message
+          : "No se pudo verificar el número de operación."
+      );
+    } finally {
+      setVerifyingPayment(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div>
@@ -289,14 +334,40 @@ export default function PlansPage() {
         </div>
       )}
       {isAuthenticated && activePlan?.code === "FREE" && (
-        <button
-          type="button"
-          onClick={handleVerifyRecentPayment}
-          disabled={verifyingPayment}
-          className="btn-secondary w-full sm:w-auto"
-        >
-          {verifyingPayment ? "Verificando pago..." : "Ya pagué · Verificar mi pago"}
-        </button>
+        <div className="space-y-3">
+          <button
+            type="button"
+            onClick={handleVerifyRecentPayment}
+            disabled={verifyingPayment}
+            className="btn-secondary w-full sm:w-auto"
+          >
+            {verifyingPayment ? "Verificando pago..." : "Ya pagué · Verificar mi pago"}
+          </button>
+          <div className="flex flex-col gap-2 sm:max-w-xl sm:flex-row">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="off"
+              value={paymentOperationId}
+              onChange={(event) => setPaymentOperationId(event.target.value)}
+              placeholder="Número de operación de Mercado Pago"
+              aria-label="Número de operación de Mercado Pago"
+              className="input-field"
+            />
+            <button
+              type="button"
+              onClick={handleVerifyPaymentOperation}
+              disabled={verifyingPayment || !paymentOperationId.trim()}
+              className="btn-secondary shrink-0"
+            >
+              Verificar operación
+            </button>
+          </div>
+          <p className="text-xs text-slate-500">
+            Usa el número de operación de la actividad aprobada. El plan solo se actualizará si el
+            servidor confirma el pago con Mercado Pago y coincide con tu compra.
+          </p>
+        </div>
       )}
 
       <div className="flex flex-col items-center gap-2 rounded-2xl border border-slate-200 bg-white p-3 sm:flex-row sm:justify-between">
