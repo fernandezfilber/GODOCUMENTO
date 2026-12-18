@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import { CheckCircle2, Eraser, Info, PenTool, ShieldCheck } from "lucide-react";
 import { BrandLogo } from "@/components/AppShell";
 import { apiFetch, ApiError } from "@/lib/api";
+import { canvasHasSignature } from "@/lib/signature";
 
 interface InviteContract {
   id: string;
@@ -28,6 +29,7 @@ export default function ExternalSigningPage() {
   const [isDrawing, setIsDrawing] = useState(false);
 
   const [contract, setContract] = useState<InviteContract | null>(null);
+  const [inviteExpiresAt, setInviteExpiresAt] = useState<string | null>(null);
   const [signerName, setSignerName] = useState("");
   const [signerDoc, setSignerDoc] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,12 +38,13 @@ export default function ExternalSigningPage() {
 
   useEffect(() => {
     if (!params?.token) return;
-    apiFetch<{ invite: { signerName: string }; contract: InviteContract }>(
+    apiFetch<{ invite: { signerName: string; expiresAt: string }; contract: InviteContract }>(
       `/contracts/invite/${params.token}`
     )
       .then((res) => {
         setContract(res.contract);
         setSignerName(res.invite.signerName);
+        setInviteExpiresAt(res.invite.expiresAt);
       })
       .catch((err) => {
         setError(err instanceof ApiError ? err.message : "Enlace inválido o expirado.");
@@ -74,6 +77,10 @@ export default function ExternalSigningPage() {
   const handleSubmit = async () => {
     if (!signerName.trim()) {
       setError("Ingresa tu nombre completo.");
+      return;
+    }
+    if (!canvasRef.current || !canvasHasSignature(canvasRef.current)) {
+      setError("Dibuja tu firma antes de continuar.");
       return;
     }
     setSubmitting(true);
@@ -146,6 +153,12 @@ export default function ExternalSigningPage() {
               Importe: {contract.currency} {contract.amount.toFixed(2)} · Vigencia:{" "}
               {contract.durationMonths} meses
             </p>
+            {inviteExpiresAt && (
+              <p className="text-xs text-amber-700">
+                Este enlace de firma vence el{" "}
+                {new Date(inviteExpiresAt).toLocaleString("es-PE")}.
+              </p>
+            )}
             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
               {contract.clausesJson.map((c, i) => (
                 <div key={i} className="rounded-xl bg-slate-50 p-3 text-xs">

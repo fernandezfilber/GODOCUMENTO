@@ -63,3 +63,16 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   }
   return data as T;
 }
+
+export async function apiFetchBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  const res = await rawFetch(path, options);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(
+      res.status,
+      data.error || "API_ERROR",
+      data.message || "No se pudo cargar el documento."
+    );
+  }
+  return res.blob();
+}

@@ -17,6 +17,7 @@ interface TemplateOption {
 }
 
 const DRAFT_KEY = "gd_contract_wizard_draft_v1";
+const SIGNING_INVITE_KEY = "gd_new_contract_signing_invite_v1";
 
 export default function NewContractPage() {
   const router = useRouter();
@@ -116,7 +117,10 @@ export default function NewContractPage() {
       });
 
       // 2. Submit with Idempotency-Key + single-use ticket
-      const res = await apiFetch<{ contract: { id: string } }>("/contracts", {
+      const res = await apiFetch<{
+        contract: { id: string };
+        signingInvite: { signUrl: string; expiresAt: string } | null;
+      }>("/contracts", {
         method: "POST",
         headers: {
           "Idempotency-Key": idempotencyKeyRef.current,
@@ -140,6 +144,16 @@ export default function NewContractPage() {
 
       window.sessionStorage.removeItem(DRAFT_KEY);
       idempotencyKeyRef.current = createIdempotencyKey();
+      if (res.signingInvite) {
+        window.sessionStorage.setItem(
+          SIGNING_INVITE_KEY,
+          JSON.stringify({
+            contractId: res.contract.id,
+            signUrl: res.signingInvite.signUrl,
+            expiresAt: res.signingInvite.expiresAt,
+          })
+        );
+      }
       await refreshSession();
       router.push(`/contratos/${res.contract.id}`);
     } catch (err) {
@@ -393,6 +407,10 @@ export default function NewContractPage() {
                 <p className="text-xs text-slate-500">
                   Consumo actual: {usage?.contractsGenerated ?? 0} de{" "}
                   {plan?.maxContractsPerMonth ?? 2} contratos este mes
+                </p>
+                <p className="text-xs text-slate-500">
+                  Al generar, se creará un enlace único de firma válido por 15 minutos. Podrás
+                  compartirlo con el cliente o abrirlo aquí para que firme en este teléfono.
                 </p>
               </div>
             </div>

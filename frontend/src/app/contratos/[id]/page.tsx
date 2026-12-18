@@ -10,14 +10,14 @@ import {
   Download,
   Maximize2,
   PenTool,
-  Send,
+  Share2,
   ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
 import { AuthGate } from "@/components/AuthGate";
 import { useAuth } from "@/context/AuthContext";
-import { API_BASE_URL, apiFetch } from "@/lib/api";
+import { apiFetch, apiFetchBlob } from "@/lib/api";
 
 interface ContractDetail {
   id: string;
@@ -48,6 +48,8 @@ interface ContractDetail {
   }>;
 }
 
+const SIGNING_INVITE_KEY = "gd_new_contract_signing_invite_v1";
+
 export default function ContractPreviewPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -55,24 +57,137 @@ export default function ContractPreviewPage() {
   const [contract, setContract] = useState<ContractDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showFullPdf, setShowFullPdf] = useState(false);
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  const [inviteExpiresAt, setInviteExpiresAt] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated || !params?.id) return;
+    const storedInvite = window.sessionStorage.getItem(SIGNING_INVITE_KEY);
+    if (storedInvite) {
+      try {
+        const parsed = JSON.parse(storedInvite) as {
+          contractId: string;
+          signUrl: string;
+          expiresAt: string;
+        };
+        if (parsed.contractId === params.id) {
+          setInviteUrl(parsed.signUrl);
+          setInviteExpiresAt(parsed.expiresAt);
+          window.sessionStorage.removeItem(SIGNING_INVITE_KEY);
+        }
+      } catch {
+        window.sessionStorage.removeItem(SIGNING_INVITE_KEY);
+      }
+    }
+
     apiFetch<{ contract: ContractDetail }>(`/contracts/${params.id}`)
       .then((res) => setContract(res.contract))
       .catch(() => setError("No se encontró el contrato o no tienes acceso."));
   }, [isAuthenticated, params?.id]);
 
+  useEffect(() => {
+    if (!showFullPdf || !contract) return;
+
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    setPdfLoading(true);
+    setPdfError(null);
+    setPdfPreviewUrl(null);
+
+    apiFetchBlob(`/contracts/${contract.id}/pdf`)
+      .then((pdf) => {
+        objectUrl = URL.createObjectURL(pdf);
+        if (cancelled) {
+          URL.revokeObjectURL(objectUrl);
+          return;
+        }
+        setPdfPreviewUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPdfError("No se pudo cargar la vista previa del PDF. Inténtalo nuevamente.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setPdfLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [showFullPdf, contract?.id]);
+
   const handleCreateInvite = async () => {
     if (!contract) return;
-    const res = await apiFetch<{ signUrl: string }>(`/contracts/${contract.id}/invite`, {
-      method: "POST",
-    });
-    setInviteUrl(res.signUrl);
-    setCopied(false);
+    try {
+      const res = await apiFetch<{ signUrl: string; expiresAt: string }>(
+        `/contracts/${contract.id}/invite`,
+        { method: "POST" }
+      );
+      setInviteUrl(res.signUrl);
+      setInviteExpiresAt(res.expiresAt);
+      setCopied(false);
+      return res.signUrl;
+    } catch {
+      setError("No se pudo crear el enlace de firma. Inténtalo nuevamente.");
+      return null;
+    }
+  };
+
+  const getUsableInviteUrl = async () => {
+    if (inviteUrl && inviteExpiresAt && new Date(inviteExpiresAt).getTime() > Date.now()) {
+      return inviteUrl;
+    }
+    return handleCreateInvite();
+  };
+
+  const handleShareInvite = async () => {
+    const url = await getUsableInviteUrl();
+    if (!url) return;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: "Firma de contrato",
+          text: `Hola ${contract?.clientName}, puedes revisar y firmar el contrato desde este enlace. Vence en 15 minutos.`,
+          url,
+        });
+      } else {
+        await navigator.clipboard.writeText(url);
+        setCopied(true);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      setError("No se pudo compartir el enlace. Puedes copiarlo e intentarlo de nuevo.");
+    }
+  };
+
+  const handleSignHere = async () => {
+    const url = await getUsableInviteUrl();
+    if (url) {
+      window.location.assign(url);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!contract) return;
+    try {
+      const pdf = await apiFetchBlob(`/contracts/${contract.id}/pdf`);
+      const objectUrl = URL.createObjectURL(pdf);
+      const link = document.createElement("a");
+      link.href = objectUrl;
+      link.download = `${contract.contractNumber}.pdf`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      setError("No se pudo descargar el PDF. Inténtalo nuevamente.");
+    }
   };
 
   const handleDelete = async () => {
@@ -184,7 +299,11 @@ export default function ContractPreviewPage() {
             {inviteUrl && (
               <div className="rounded-2xl border border-brand-200 bg-brand-50 p-4 space-y-2">
                 <p className="text-xs font-bold text-brand-900">
-                  Enlace de firma para {contract.clientName} (válido 7 días):
+                  Enlace único de firma para {contract.clientName} (válido 15 minutos
+                  {inviteExpiresAt
+                    ? `, hasta ${new Date(inviteExpiresAt).toLocaleString("es-PE")}`
+                    : ""}
+                  ):
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -208,30 +327,37 @@ export default function ContractPreviewPage() {
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <a
-                href={`${API_BASE_URL}/contracts/${contract.id}/pdf`}
-                target="_blank"
-                rel="noopener noreferrer"
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
                 className="btn-primary w-full text-sm"
               >
                 <Download className="h-4 w-4" />
                 Descargar PDF
-              </a>
+              </button>
               <Link
                 href={`/contratos/${contract.id}/firmar`}
                 className="btn-secondary w-full border-brand-200 text-brand-700 text-sm"
               >
                 <PenTool className="h-4 w-4" />
-                Firmar ahora
+                Firmar como empresa
               </Link>
               <button
                 type="button"
-                onClick={handleCreateInvite}
+                onClick={handleSignHere}
+                className="btn-secondary w-full border-brand-200 text-brand-700 text-sm"
+              >
+                <PenTool className="h-4 w-4" />
+                Firmar aquí con cliente
+              </button>
+              <button
+                type="button"
+                onClick={handleShareInvite}
                 className="btn-secondary w-full text-sm"
               >
-                <Send className="h-4 w-4" />
-                Enviar a firma
+                <Share2 className="h-4 w-4" />
+                Compartir al teléfono
               </button>
             </div>
 
@@ -256,11 +382,23 @@ export default function ContractPreviewPage() {
               <X className="h-5 w-5" />
             </button>
           </div>
-          <iframe
-            title="Vista previa PDF"
-            src={`${API_BASE_URL}/contracts/${contract.id}/pdf`}
-            className="flex-1 w-full rounded-2xl bg-white"
-          />
+          <div className="relative flex-1 overflow-hidden rounded-2xl bg-white">
+            <iframe
+              title="Vista previa PDF"
+              src={pdfPreviewUrl || undefined}
+              className="h-full w-full"
+            />
+            {pdfLoading && (
+              <div className="absolute inset-0 flex items-center justify-center text-sm text-slate-600">
+                Cargando vista previa...
+              </div>
+            )}
+            {pdfError && (
+              <div className="absolute inset-0 flex items-center justify-center bg-white p-6 text-center text-sm font-medium text-red-700">
+                {pdfError}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

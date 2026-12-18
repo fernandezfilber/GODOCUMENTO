@@ -23,11 +23,37 @@ export interface ContractPdfInput {
   durationMonths: number;
   clauses: Array<{ title: string; body: string }>;
   hasWatermark: boolean;
-  signature?: {
-    signerName: string;
-    signedAt: string;
-    evidenceHash: string;
-  } | null;
+  signatures?: ContractPdfSignature[];
+}
+
+export interface ContractPdfSignature {
+  signerName: string;
+  signedAt: string;
+  evidenceHash: string;
+  signerEmail?: string | null;
+  signatureImageData?: string | null;
+  method: string;
+}
+
+export function decodeSignatureImage(signatureImageData: string): Buffer | null {
+  const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+={0,2})$/.exec(
+    signatureImageData
+  );
+  if (!match) return null;
+
+  const image = Buffer.from(match[2], "base64");
+  const isPng =
+    match[1] === "png" &&
+    image.length >= 8 &&
+    image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const isJpeg =
+    match[1] === "jpeg" &&
+    image.length >= 3 &&
+    image[0] === 0xff &&
+    image[1] === 0xd8 &&
+    image[2] === 0xff;
+
+  return isPng || isJpeg ? image : null;
 }
 
 export async function generateContractPdfFile(
@@ -124,32 +150,100 @@ export async function generateContractPdfFile(
     }
 
     doc.moveDown(1.4);
-    const sigY = Math.min(doc.y, 700);
+    if (doc.y > 640) {
+      doc.addPage();
+      doc.font("Helvetica-Bold").fontSize(12).text("FIRMAS DEL CONTRATO", {
+        align: "center",
+      });
+      doc.moveDown(1);
+    }
+    const sigY = Math.max(doc.y, 610);
+    const clientEmail = input.clientEmail.trim().toLowerCase();
+    const clientSignature = input.signatures?.find(
+      (signature) => signature.signerEmail?.trim().toLowerCase() === clientEmail
+    );
+    const companySignature = input.signatures?.find(
+      (signature) => signature.signerEmail?.trim().toLowerCase() !== clientEmail
+    );
+
+    const drawSignature = (
+      signature: ContractPdfSignature | undefined,
+      x: number
+    ) => {
+      if (!signature) return;
+      const image = signature.signatureImageData
+        ? decodeSignatureImage(signature.signatureImageData)
+        : null;
+      if (image) {
+        doc.image(image, x + 10, sigY + 2, {
+          fit: [150, 34],
+          align: "center",
+          valign: "center",
+        });
+      } else {
+        doc
+          .font("Helvetica-Oblique")
+          .fontSize(13)
+          .fillColor("#1E293B")
+          .text(signature.signerName, x + 5, sigY + 10, {
+            width: 160,
+            height: 24,
+            align: "center",
+            ellipsis: true,
+          });
+      }
+    };
+
     doc.strokeColor("#94A3B8").lineWidth(1);
+    drawSignature(companySignature, 70);
+    drawSignature(clientSignature, 335);
     doc.moveTo(70, sigY + 40).lineTo(240, sigY + 40).stroke();
     doc.moveTo(335, sigY + 40).lineTo(505, sigY + 40).stroke();
 
     doc.fontSize(9).fillColor("#334155");
     doc.text(input.companyName, 70, sigY + 46, { width: 170, align: "center" });
-    doc.text(`RUC ${input.companyRuc}`, 70, sigY + 58, { width: 170, align: "center" });
+    doc.text(
+      companySignature
+        ? `Representante: ${companySignature.signerName}`
+        : "Firma pendiente del representante",
+      70,
+      sigY + 58,
+      { width: 170, align: "center" }
+    );
+    doc.text(`RUC ${input.companyRuc}`, 70, sigY + 70, { width: 170, align: "center" });
 
     doc.text(input.clientName, 335, sigY + 46, { width: 170, align: "center" });
     doc.text(`${input.clientDocType} ${input.clientDocNumber}`, 335, sigY + 58, {
       width: 170,
       align: "center",
     });
+    doc.text(
+      clientSignature
+        ? `Firmado por: ${clientSignature.signerName}`
+        : "Firma pendiente del cliente",
+      335,
+      sigY + 70,
+      { width: 170, align: "center" }
+    );
 
-    if (input.signature) {
+    const drawEvidence = (
+      signature: ContractPdfSignature | undefined,
+      x: number
+    ) => {
       doc
-        .fontSize(8)
-        .fillColor("#059669")
+        .fontSize(6.5)
+        .fillColor(signature ? "#059669" : "#64748B")
         .text(
-          `Firmado electrónicamente (Firma Simple) por ${input.signature.signerName} el ${input.signature.signedAt} | Hash: ${input.signature.evidenceHash.slice(0, 20)}...`,
-          50,
-          sigY + 80,
-          { align: "center", width: 495 }
+          signature
+            ? `Firma electrónica simple · ${signature.signedAt} · Hash: ${signature.evidenceHash.slice(0, 16)}...`
+            : "Pendiente de firma",
+          x,
+          sigY + 84,
+          { width: 220, align: "center" }
         );
-    }
+    };
+    drawEvidence(companySignature, 45);
+    drawEvidence(clientSignature, 305);
 
     doc.end();
 

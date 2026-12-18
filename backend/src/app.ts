@@ -20,6 +20,11 @@ export function createApp() {
 
   app.use(
     helmet({
+      contentSecurityPolicy: {
+        directives: {
+          frameAncestors: ["'self'", env.FRONTEND_URL],
+        },
+      },
       crossOriginResourcePolicy: { policy: "cross-origin" },
     })
   );

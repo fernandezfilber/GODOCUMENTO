@@ -4,7 +4,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { env } from "../config/env";
 import { randomToken, sha256 } from "../lib/crypto";
-import { generateContractPdfFile } from "../lib/pdf";
+import { decodeSignatureImage, generateContractPdfFile } from "../lib/pdf";
 import { prisma } from "../lib/prisma";
 import {
   acquireLock,
@@ -16,6 +16,10 @@ import { requireAuth } from "../middleware/auth";
 import { createRateLimiter } from "../middleware/rateLimit";
 import { recordAuditLog } from "../services/audit";
 import { currentPeriodKey } from "../services/session";
+import {
+  isSigningInviteValid,
+  SIGNING_INVITE_TTL_MS,
+} from "../services/signingInvites";
 import { incrementUsageBelowLimit } from "../services/usageQuota";
 
 const router = Router();
@@ -49,13 +53,139 @@ const createContractSchema = z.object({
   clauses: z.array(clauseSchema).min(1).max(20),
 });
 
-const signContractSchema = z.object({
-  signerName: z.string().trim().min(2).max(160),
-  signerDoc: z.string().trim().max(40).optional(),
-  signerEmail: z.string().trim().email().optional(),
-  method: z.enum(["DRAW", "UPLOAD", "AUTO"]),
-  signatureImageData: z.string().max(400_000).optional(),
-});
+const signContractSchema = z
+  .object({
+    signerName: z.string().trim().min(2).max(160),
+    signerDoc: z.string().trim().max(40).optional(),
+    signerEmail: z.string().trim().email().optional(),
+    method: z.enum(["DRAW", "UPLOAD", "AUTO"]),
+    signatureImageData: z
+      .string()
+      .max(400_000)
+      .refine((value) => decodeSignatureImage(value) !== null, {
+        message: "La firma debe ser una imagen PNG o JPG válida.",
+      })
+      .optional(),
+  })
+  .superRefine((data, context) => {
+    if (data.method !== "AUTO" && !data.signatureImageData) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["signatureImageData"],
+        message: "Debes proporcionar la imagen de tu firma.",
+      });
+    }
+  });
+
+async function createSigningInvite(contract: {
+  id: string;
+  clientName: string;
+  clientEmail: string;
+}) {
+  const rawToken = randomToken(24);
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + SIGNING_INVITE_TTL_MS);
+
+  await prisma.$transaction(async (tx) => {
+    await tx.signingInvite.updateMany({
+      where: { contractId: contract.id, usedAt: null },
+      data: { usedAt: createdAt },
+    });
+
+    await tx.signingInvite.create({
+      data: {
+        contractId: contract.id,
+        tokenHash: sha256(rawToken),
+        signerName: contract.clientName,
+        signerEmail: contract.clientEmail,
+        createdAt,
+        expiresAt,
+      },
+    });
+  });
+
+  return {
+    signUrl: `${env.FRONTEND_URL}/firmar/${rawToken}`,
+    expiresAt,
+  };
+}
+
+async function regenerateContractPdf(contractId: string, userId: string): Promise<string> {
+  const contract = await prisma.contract.findFirst({
+    where: { id: contractId, userId },
+    include: {
+      company: true,
+      signatures: { orderBy: { signedAt: "asc" } },
+    },
+  });
+  if (!contract) {
+    throw new Error("CONTRACT_NOT_FOUND_FOR_PDF");
+  }
+
+  const clientEmail = contract.clientEmail.trim().toLowerCase();
+  const hasClientSignature = contract.signatures.some(
+    (signature) => signature.signerEmail?.trim().toLowerCase() === clientEmail
+  );
+  const hasCompanySignature = contract.signatures.some(
+    (signature) => signature.signerEmail?.trim().toLowerCase() !== clientEmail
+  );
+  const status = hasClientSignature && hasCompanySignature ? "SIGNED" : "PENDING_SIGNATURE";
+  if (contract.status !== status) {
+    await prisma.contract.update({
+      where: { id: contract.id },
+      data: { status },
+    });
+  }
+
+  const subscription = await prisma.subscription.findUnique({
+    where: { userId },
+    include: { plan: true },
+  });
+  const pdfFileName =
+    contract.pdfStorageKey || `${contract.contractNumber}-${contract.id}.pdf`;
+  const clauses = Array.isArray(contract.clausesJson)
+    ? (contract.clausesJson as Array<{ title: string; body: string }>)
+    : [];
+
+  await generateContractPdfFile(pdfFileName, {
+    contractNumber: contract.contractNumber,
+    title: contract.title,
+    companyName: contract.company.businessName,
+    companyRuc: contract.company.ruc,
+    companyAddress: contract.company.address,
+    companyPhone: contract.company.phone,
+    companyEmail: contract.company.email,
+    primaryColor: contract.company.primaryColor,
+    clientName: contract.clientName,
+    clientDocType: contract.clientDocType,
+    clientDocNumber: contract.clientDocNumber,
+    clientEmail: contract.clientEmail,
+    serviceType: contract.serviceType,
+    serviceDescription: contract.serviceDescription,
+    amount: Number(contract.amount).toFixed(2),
+    currency: contract.currency,
+    durationMonths: contract.durationMonths,
+    clauses,
+    hasWatermark: subscription?.plan.hasWatermark ?? true,
+    signatures: contract.signatures.map((signature) => ({
+      signerName: signature.signerName,
+      signedAt: signature.signedAt.toISOString(),
+      evidenceHash: signature.evidenceHash,
+      signerEmail: signature.signerEmail,
+      signatureImageData: signature.signatureImageData,
+      method: signature.method,
+    })),
+  });
+
+  if (contract.pdfStorageKey !== pdfFileName) {
+    await prisma.contract.update({
+      where: { id: contract.id },
+      data: { pdfStorageKey: pdfFileName },
+    });
+  }
+
+  return path.resolve(env.STORAGE_DIR, "pdfs", pdfFileName);
+}
 
 router.get("/templates", async (_req, res) => {
   const templates = await prisma.contractTemplate.findMany({
@@ -161,9 +291,15 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
       userAgent: device.userAgent,
       metadata: { idempotencyKey },
     });
+    const signingInvite =
+      existingByKey.status === "PENDING_SIGNATURE"
+        ? await createSigningInvite(existingByKey)
+        : null;
+
     res.status(200).json({
       deduplicated: true,
       contract: { ...existingByKey, amount: Number(existingByKey.amount) },
+      signingInvite,
     });
     return;
   }
@@ -331,7 +467,6 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
       durationMonths: result.contract.durationMonths,
       clauses: data.clauses,
       hasWatermark: result.plan.hasWatermark,
-      signature: null,
     });
 
     const updatedContract = await prisma.contract.update({
@@ -371,12 +506,15 @@ router.post("/", requireAuth, genLimiter, async (req, res) => {
       metadata: { contractNumber: updatedContract.contractNumber },
     });
 
+    const signingInvite = await createSigningInvite(updatedContract);
+
     res.status(201).json({
       deduplicated: false,
       contract: {
         ...updatedContract,
         amount: Number(updatedContract.amount),
       },
+      signingInvite,
     });
   } catch (err) {
     if (err instanceof Error && err.message === "QUOTA_EXCEEDED") {
@@ -424,20 +562,17 @@ router.get("/:id", requireAuth, async (req, res) => {
 router.get("/:id/pdf", requireAuth, async (req, res) => {
   const contract = await prisma.contract.findFirst({
     where: { id: String(req.params.id), userId: req.auth!.userId },
+    select: { id: true, contractNumber: true },
   });
 
-  if (!contract || !contract.pdfStorageKey) {
+  if (!contract) {
     res.status(404).json({ error: "PDF_NOT_FOUND", message: "PDF no disponible." });
     return;
   }
 
-  const safeName = path.basename(contract.pdfStorageKey);
-  const fullPath = path.resolve(env.STORAGE_DIR, "pdfs", safeName);
-  if (!fs.existsSync(fullPath)) {
-    res.status(404).json({ error: "FILE_MISSING", message: "Archivo PDF no encontrado en almacenamiento." });
-    return;
-  }
+  const fullPath = await regenerateContractPdf(contract.id, req.auth!.userId);
 
+  res.removeHeader("X-Frame-Options");
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader(
     "Content-Disposition",
@@ -489,7 +624,7 @@ router.post("/:id/sign", requireAuth, async (req, res) => {
       deviceId: device.id,
       signerName: parsed.data.signerName,
       signerDoc: parsed.data.signerDoc,
-      signerEmail: parsed.data.signerEmail,
+      signerEmail: null,
       method: parsed.data.method,
       signatureType: "SIMPLE_ELECTRONIC",
       signatureImageData: parsed.data.signatureImageData,
@@ -500,46 +635,9 @@ router.post("/:id/sign", requireAuth, async (req, res) => {
     },
   });
 
-  const sub = await prisma.subscription.findUnique({
-    where: { userId },
-    include: { plan: true },
-  });
-
-  const pdfFileName = contract.pdfStorageKey || `${contract.contractNumber}-${contract.id}.pdf`;
-  const clauses = Array.isArray(contract.clausesJson)
-    ? (contract.clausesJson as Array<{ title: string; body: string }>)
-    : [];
-
-  await generateContractPdfFile(pdfFileName, {
-    contractNumber: contract.contractNumber,
-    title: contract.title,
-    companyName: contract.company.businessName,
-    companyRuc: contract.company.ruc,
-    companyAddress: contract.company.address,
-    companyPhone: contract.company.phone,
-    companyEmail: contract.company.email,
-    primaryColor: contract.company.primaryColor,
-    clientName: contract.clientName,
-    clientDocType: contract.clientDocType,
-    clientDocNumber: contract.clientDocNumber,
-    clientEmail: contract.clientEmail,
-    serviceType: contract.serviceType,
-    serviceDescription: contract.serviceDescription,
-    amount: Number(contract.amount).toFixed(2),
-    currency: contract.currency,
-    durationMonths: contract.durationMonths,
-    clauses,
-    hasWatermark: sub?.plan.hasWatermark ?? true,
-    signature: {
-      signerName: signature.signerName,
-      signedAt: signedAt.toISOString(),
-      evidenceHash,
-    },
-  });
-
-  const updated = await prisma.contract.update({
+  await regenerateContractPdf(contract.id, userId);
+  const updated = await prisma.contract.findUniqueOrThrow({
     where: { id: contract.id },
-    data: { status: "SIGNED", pdfStorageKey: pdfFileName },
   });
 
   await recordAuditLog({
@@ -598,18 +696,7 @@ router.post("/:id/invite", requireAuth, async (req, res) => {
     return;
   }
 
-  const rawToken = randomToken(24);
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
-  await prisma.signingInvite.create({
-    data: {
-      contractId: contract.id,
-      tokenHash: sha256(rawToken),
-      signerName: contract.clientName,
-      signerEmail: contract.clientEmail,
-      expiresAt,
-    },
-  });
+  const signingInvite = await createSigningInvite(contract);
 
   await recordAuditLog({
     userId: req.auth!.userId,
@@ -622,9 +709,7 @@ router.post("/:id/invite", requireAuth, async (req, res) => {
   });
 
   res.status(201).json({
-    token: rawToken,
-    signUrl: `${env.FRONTEND_URL}/firmar/${rawToken}`,
-    expiresAt,
+    ...signingInvite,
   });
 });
 
@@ -638,7 +723,7 @@ router.get("/invite/:token", async (req, res) => {
     },
   });
 
-  if (!invite || invite.usedAt || invite.expiresAt < new Date()) {
+  if (!invite || !isSigningInviteValid(invite)) {
     res.status(404).json({
       error: "INVITE_INVALID",
       message: "El enlace de firma no es válido, ya fue utilizado o expiró.",
@@ -685,7 +770,8 @@ router.post("/invite/:token/sign", async (req, res) => {
     include: { contract: { include: { company: true } } },
   });
 
-  if (!invite || invite.usedAt || invite.expiresAt < new Date()) {
+  const signedAt = new Date();
+  if (!invite || !isSigningInviteValid(invite, signedAt)) {
     res.status(404).json({
       error: "INVITE_INVALID",
       message: "El enlace de firma expiró o ya fue utilizado.",
@@ -695,7 +781,6 @@ router.post("/invite/:token/sign", async (req, res) => {
 
   const device = req.device!;
   const contract = invite.contract;
-  const signedAt = new Date();
   const evidenceHash = sha256(
     JSON.stringify({
       contractId: contract.id,
@@ -708,6 +793,20 @@ router.post("/invite/:token/sign", async (req, res) => {
   );
 
   const signature = await prisma.$transaction(async (tx) => {
+    const claimedInvite = await tx.signingInvite.updateMany({
+      where: {
+        id: invite.id,
+        usedAt: null,
+        expiresAt: { gt: signedAt },
+        createdAt: { gt: new Date(signedAt.getTime() - SIGNING_INVITE_TTL_MS) },
+      },
+      data: { usedAt: signedAt },
+    });
+
+    if (claimedInvite.count !== 1) {
+      return null;
+    }
+
     const sig = await tx.signatureRecord.create({
       data: {
         contractId: contract.id,
@@ -726,55 +825,18 @@ router.post("/invite/:token/sign", async (req, res) => {
       },
     });
 
-    await tx.signingInvite.update({
-      where: { id: invite.id },
-      data: { usedAt: signedAt },
-    });
-
-    await tx.contract.update({
-      where: { id: contract.id },
-      data: { status: "SIGNED" },
-    });
-
     return sig;
   });
 
-  const sub = await prisma.subscription.findUnique({
-    where: { userId: contract.userId },
-    include: { plan: true },
-  });
+  if (!signature) {
+    res.status(404).json({
+      error: "INVITE_INVALID",
+      message: "El enlace de firma expiró o ya fue utilizado.",
+    });
+    return;
+  }
 
-  const pdfFileName = contract.pdfStorageKey || `${contract.contractNumber}-${contract.id}.pdf`;
-  const clauses = Array.isArray(contract.clausesJson)
-    ? (contract.clausesJson as Array<{ title: string; body: string }>)
-    : [];
-
-  await generateContractPdfFile(pdfFileName, {
-    contractNumber: contract.contractNumber,
-    title: contract.title,
-    companyName: contract.company.businessName,
-    companyRuc: contract.company.ruc,
-    companyAddress: contract.company.address,
-    companyPhone: contract.company.phone,
-    companyEmail: contract.company.email,
-    primaryColor: contract.company.primaryColor,
-    clientName: contract.clientName,
-    clientDocType: contract.clientDocType,
-    clientDocNumber: contract.clientDocNumber,
-    clientEmail: contract.clientEmail,
-    serviceType: contract.serviceType,
-    serviceDescription: contract.serviceDescription,
-    amount: Number(contract.amount).toFixed(2),
-    currency: contract.currency,
-    durationMonths: contract.durationMonths,
-    clauses,
-    hasWatermark: sub?.plan.hasWatermark ?? true,
-    signature: {
-      signerName: signature.signerName,
-      signedAt: signedAt.toISOString(),
-      evidenceHash,
-    },
-  });
+  await regenerateContractPdf(contract.id, contract.userId);
 
   await recordAuditLog({
     userId: contract.userId,

@@ -7,6 +7,7 @@ import { ArrowLeft, Calendar, CheckCircle2, Eraser, Info, PenTool, Upload } from
 import { AuthGate } from "@/components/AuthGate";
 import { useAuth } from "@/context/AuthContext";
 import { apiFetch, ApiError } from "@/lib/api";
+import { canvasHasSignature } from "@/lib/signature";
 
 export default function SignContractPage() {
   const params = useParams<{ id: string }>();
@@ -71,6 +72,14 @@ export default function SignContractPage() {
   const handleSaveSignature = async () => {
     if (!signerName.trim()) {
       setError("Ingresa el nombre completo del firmante.");
+      return;
+    }
+    if (tab === "DRAW" && (!canvasRef.current || !canvasHasSignature(canvasRef.current))) {
+      setError("Dibuja tu firma antes de guardarla.");
+      return;
+    }
+    if (tab === "UPLOAD" && !uploadedPreview) {
+      setError("Sube una imagen de tu firma antes de guardarla.");
       return;
     }
 
