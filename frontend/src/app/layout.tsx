@@ -4,9 +4,43 @@ import { AuthProvider } from "@/context/AuthContext";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "goDocumento — Contratos, Firma y Documentos PDF",
+  metadataBase: new URL("https://godocumento.es"),
+  title: {
+    default: "goDocumento | Contratos y documentos online en Perú",
+    template: "%s | goDocumento",
+  },
   description:
-    "Crea, firma, organiza y convierte documentos desde una experiencia móvil rápida y segura.",
+    "Crea contratos de servicios, registra firmas electrónicas simples y gestiona documentos PDF online desde Perú.",
+  applicationName: "goDocumento",
+  alternates: {
+    canonical: "/",
+  },
+  openGraph: {
+    type: "website",
+    locale: "es_PE",
+    siteName: "goDocumento",
+    title: "goDocumento | Contratos y documentos online en Perú",
+    description:
+      "Crea contratos de servicios, registra firmas electrónicas simples y gestiona documentos PDF online desde Perú.",
+    url: "https://godocumento.es/",
+  },
+  twitter: {
+    card: "summary",
+    title: "goDocumento | Contratos y documentos online en Perú",
+    description:
+      "Crea contratos de servicios, registra firmas electrónicas simples y gestiona documentos PDF online desde Perú.",
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
 };
 
 export default function RootLayout({

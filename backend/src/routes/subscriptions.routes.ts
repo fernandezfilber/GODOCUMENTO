@@ -6,6 +6,7 @@ import {
   calculatePrice,
   createMercadoPagoPreference,
   fetchMercadoPagoPayment,
+  MercadoPagoPayment,
   verifyMercadoPagoSignature,
 } from "../lib/mercadoPago";
 import { prisma } from "../lib/prisma";
@@ -31,6 +32,140 @@ const manualGrantSchema = z.object({
   planCode: z.enum(["FREE", "PERSONAL", "PRO", "ENTERPRISE"]),
   billingPeriod: z.enum(["MONTHLY", "ANNUAL"]).default("MONTHLY"),
 });
+
+async function applyMercadoPagoPayment(
+  providerPayment: MercadoPagoPayment,
+  requestInfo: { ipAddress: string; userAgent: string }
+): Promise<string | null> {
+  if (!providerPayment.external_reference) return null;
+
+  const payment = await prisma.subscriptionPayment.findUnique({
+    where: { externalReference: providerPayment.external_reference },
+    include: { plan: true },
+  });
+  if (!payment) return null;
+
+  if (
+    providerPayment.status === "approved" &&
+    providerPayment.currency_id === "PEN" &&
+    Math.abs(providerPayment.transaction_amount - Number(payment.amount)) < 0.01
+  ) {
+    const now = new Date();
+    const activated = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.subscriptionPayment.updateMany({
+        where: { id: payment.id, status: "PENDING" },
+        data: {
+          status: "APPROVED",
+          paymentId: String(providerPayment.id),
+          approvedAt: now,
+        },
+      });
+      if (claimed.count !== 1) return false;
+
+      const current = await tx.subscription.findUnique({
+        where: { userId: payment.userId },
+      });
+      const start =
+        current?.status === "ACTIVE" &&
+        current.planId === payment.planId &&
+        current.currentPeriodEnd > now
+          ? current.currentPeriodEnd
+          : now;
+      const end = addBillingPeriod(start, payment.billingPeriod);
+
+      await tx.subscription.upsert({
+        where: { userId: payment.userId },
+        update: {
+          planId: payment.planId,
+          status: "ACTIVE",
+          currentPeriodStart: start,
+          currentPeriodEnd: end,
+          billingPeriod: payment.billingPeriod,
+        },
+        create: {
+          userId: payment.userId,
+          planId: payment.planId,
+          status: "ACTIVE",
+          currentPeriodStart: start,
+          currentPeriodEnd: end,
+          billingPeriod: payment.billingPeriod,
+        },
+      });
+      return true;
+    });
+
+    if (activated) {
+      await recordAuditLog({
+        userId: payment.userId,
+        action: "SUBSCRIPTION_PAYMENT_APPROVED",
+        resourceType: "SubscriptionPayment",
+        resourceId: payment.id,
+        ipAddress: requestInfo.ipAddress,
+        userAgent: requestInfo.userAgent,
+        metadata: {
+          planCode: payment.plan.code,
+          billingPeriod: payment.billingPeriod,
+          amount: Number(payment.amount),
+          paymentId: String(providerPayment.id),
+        },
+      });
+      return "APPROVED";
+    }
+
+    const currentPayment = await prisma.subscriptionPayment.findUnique({
+      where: { id: payment.id },
+      select: { status: true },
+    });
+    return currentPayment?.status ?? null;
+  }
+
+  if (providerPayment.status === "rejected" || providerPayment.status === "cancelled") {
+    const rejected = await prisma.subscriptionPayment.updateMany({
+      where: { id: payment.id, status: "PENDING" },
+      data: { status: "REJECTED", paymentId: String(providerPayment.id) },
+    });
+    if (rejected.count > 0) {
+      await recordAuditLog({
+        userId: payment.userId,
+        action: "SUBSCRIPTION_PAYMENT_REJECTED",
+        resourceType: "SubscriptionPayment",
+        resourceId: payment.id,
+        ipAddress: requestInfo.ipAddress,
+        userAgent: requestInfo.userAgent,
+        metadata: { paymentId: String(providerPayment.id) },
+      });
+      return "REJECTED";
+    }
+  } else if (providerPayment.status === "approved") {
+    const rejected = await prisma.subscriptionPayment.updateMany({
+      where: { id: payment.id, status: "PENDING" },
+      data: { status: "REJECTED", paymentId: String(providerPayment.id) },
+    });
+    if (rejected.count > 0) {
+      await recordAuditLog({
+        userId: payment.userId,
+        action: "SUBSCRIPTION_PAYMENT_VALIDATION_FAILED",
+        resourceType: "SubscriptionPayment",
+        resourceId: payment.id,
+        ipAddress: requestInfo.ipAddress,
+        userAgent: requestInfo.userAgent,
+        metadata: {
+          expectedAmount: Number(payment.amount),
+          receivedAmount: providerPayment.transaction_amount,
+          receivedCurrency: providerPayment.currency_id,
+          paymentId: String(providerPayment.id),
+        },
+      });
+      return "REJECTED";
+    }
+  }
+
+  const currentPayment = await prisma.subscriptionPayment.findUnique({
+    where: { id: payment.id },
+    select: { status: true },
+  });
+  return currentPayment?.status ?? null;
+}
 
 router.post("/checkout", requireAuth, asyncRoute(async (req, res) => {
   const parsed = checkoutSchema.safeParse(req.body);
@@ -118,6 +253,42 @@ router.get("/payments/:reference", requireAuth, asyncRoute(async (req, res) => {
   res.json({ payment: { ...payment, amount: Number(payment.amount) } });
 }));
 
+router.post("/payments/:reference/confirm", requireAuth, asyncRoute(async (req, res) => {
+  const parsed = z.object({ paymentId: z.union([z.string(), z.number()]) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "VALIDATION_ERROR", message: "ID del pago inválido." });
+    return;
+  }
+
+  const reference = String(req.params.reference);
+  const payment = await prisma.subscriptionPayment.findFirst({
+    where: { externalReference: reference, userId: req.auth!.userId },
+    select: { id: true },
+  });
+  if (!payment) {
+    res.status(404).json({ error: "NOT_FOUND", message: "No se encontró el pago." });
+    return;
+  }
+
+  const providerPayment = await fetchMercadoPagoPayment(String(parsed.data.paymentId));
+  if (
+    String(providerPayment.id) !== String(parsed.data.paymentId) ||
+    providerPayment.external_reference !== reference
+  ) {
+    res.status(400).json({
+      error: "PAYMENT_REFERENCE_MISMATCH",
+      message: "El pago no coincide con esta compra.",
+    });
+    return;
+  }
+
+  const status = await applyMercadoPagoPayment(providerPayment, {
+    ipAddress: req.device!.ipAddress,
+    userAgent: req.device!.userAgent,
+  });
+  res.json({ status });
+}));
+
 router.post("/webhook", asyncRoute(async (req, res) => {
   const bodyId = req.body?.data?.id;
   const queryId = req.query["data.id"];
@@ -157,117 +328,10 @@ router.post("/webhook", asyncRoute(async (req, res) => {
     return;
   }
 
-  const payment = await prisma.subscriptionPayment.findUnique({
-    where: { externalReference: providerPayment.external_reference },
-    include: { plan: true },
+  await applyMercadoPagoPayment(providerPayment, {
+    ipAddress: req.ip || "Mercado Pago",
+    userAgent: req.get("user-agent") || "Mercado Pago webhook",
   });
-  if (!payment) {
-    res.status(200).json({ received: true });
-    return;
-  }
-
-  if (
-    providerPayment.status === "approved" &&
-    providerPayment.currency_id === "PEN" &&
-    Math.abs(providerPayment.transaction_amount - Number(payment.amount)) < 0.01
-  ) {
-    const now = new Date();
-    const activated = await prisma.$transaction(async (tx) => {
-      const claimed = await tx.subscriptionPayment.updateMany({
-        where: { id: payment.id, status: "PENDING" },
-        data: {
-          status: "APPROVED",
-          paymentId: String(providerPayment.id),
-          approvedAt: now,
-        },
-      });
-      if (claimed.count !== 1) return false;
-
-      const current = await tx.subscription.findUnique({
-        where: { userId: payment.userId },
-      });
-      const start =
-        current?.status === "ACTIVE" &&
-        current.planId === payment.planId &&
-        current.currentPeriodEnd > now
-          ? current.currentPeriodEnd
-          : now;
-      const end = addBillingPeriod(start, payment.billingPeriod);
-
-      await tx.subscription.upsert({
-        where: { userId: payment.userId },
-        update: {
-          planId: payment.planId,
-          status: "ACTIVE",
-          currentPeriodStart: start,
-          currentPeriodEnd: end,
-          billingPeriod: payment.billingPeriod,
-        },
-        create: {
-          userId: payment.userId,
-          planId: payment.planId,
-          status: "ACTIVE",
-          currentPeriodStart: start,
-          currentPeriodEnd: end,
-          billingPeriod: payment.billingPeriod,
-        },
-      });
-      return true;
-    });
-    if (activated) {
-      await recordAuditLog({
-        userId: payment.userId,
-        action: "SUBSCRIPTION_PAYMENT_APPROVED",
-        resourceType: "SubscriptionPayment",
-        resourceId: payment.id,
-        ipAddress: req.ip || "Mercado Pago",
-        userAgent: req.get("user-agent") || "Mercado Pago webhook",
-        metadata: {
-          planCode: payment.plan.code,
-          billingPeriod: payment.billingPeriod,
-          amount: Number(payment.amount),
-          paymentId: String(providerPayment.id),
-        },
-      });
-    }
-  } else if (providerPayment.status === "rejected" || providerPayment.status === "cancelled") {
-    const rejected = await prisma.subscriptionPayment.updateMany({
-      where: { id: payment.id, status: "PENDING" },
-      data: { status: "REJECTED", paymentId: String(providerPayment.id) },
-    });
-    if (rejected.count > 0) {
-      await recordAuditLog({
-        userId: payment.userId,
-        action: "SUBSCRIPTION_PAYMENT_REJECTED",
-        resourceType: "SubscriptionPayment",
-        resourceId: payment.id,
-        ipAddress: req.ip || "Mercado Pago",
-        userAgent: req.get("user-agent") || "Mercado Pago webhook",
-        metadata: { paymentId: String(providerPayment.id) },
-      });
-    }
-  } else if (providerPayment.status === "approved") {
-    const rejected = await prisma.subscriptionPayment.updateMany({
-      where: { id: payment.id, status: "PENDING" },
-      data: { status: "REJECTED", paymentId: String(providerPayment.id) },
-    });
-    if (rejected.count > 0) {
-      await recordAuditLog({
-        userId: payment.userId,
-        action: "SUBSCRIPTION_PAYMENT_VALIDATION_FAILED",
-        resourceType: "SubscriptionPayment",
-        resourceId: payment.id,
-        ipAddress: req.ip || "Mercado Pago",
-        userAgent: req.get("user-agent") || "Mercado Pago webhook",
-        metadata: {
-          expectedAmount: Number(payment.amount),
-          receivedAmount: providerPayment.transaction_amount,
-          receivedCurrency: providerPayment.currency_id,
-          paymentId: String(providerPayment.id),
-        },
-      });
-    }
-  }
 
   res.status(200).json({ received: true });
 }));

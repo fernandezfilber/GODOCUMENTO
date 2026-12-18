@@ -59,7 +59,7 @@ export default function HomePage() {
             <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
               {isAuthenticated && user
                 ? `Hola, ${user.fullName.split(" ")[0]}`
-                : "Bienvenido a goDocumento"}
+                : "Crea y firma contratos online en Perú"}
             </h1>
             <p className="mt-1 text-sm text-brand-100">
               {isAuthenticated
@@ -251,6 +251,34 @@ export default function HomePage() {
           </div>
         </Link>
       </section>
+
+      {!isAuthenticated && (
+        <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+          <h2 className="text-xl font-extrabold text-slate-900">
+            Documentos digitales para profesionales y negocios
+          </h2>
+          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-600">
+            Con goDocumento puedes preparar contratos de prestación de servicios, registrar la firma
+            electrónica simple de la empresa y del cliente, y descargar el documento en PDF. También
+            tienes herramientas para unir, dividir y comprimir archivos PDF.
+          </p>
+          <p className="mt-3 max-w-3xl text-xs leading-5 text-slate-500">
+            La firma electrónica simple registra evidencia de la acción y no equivale a una firma
+            digital con certificado emitido por una entidad acreditada.
+          </p>
+          <div className="mt-5 flex flex-wrap gap-3">
+            <Link href="/registro" className="btn-primary">
+              Crear cuenta
+            </Link>
+            <Link href="/planes" className="btn-secondary">
+              Ver planes
+            </Link>
+            <Link href="/herramientas-pdf" className="btn-secondary">
+              Explorar herramientas PDF
+            </Link>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

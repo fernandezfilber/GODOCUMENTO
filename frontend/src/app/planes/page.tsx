@@ -115,6 +115,7 @@ export default function PlansPage() {
     const params = new URLSearchParams(window.location.search);
     const checkoutResult = params.get("payment");
     const reference = params.get("external_reference");
+    const paymentId = params.get("payment_id") || params.get("collection_id");
 
     if (checkoutResult === "failure") {
       setMessage("El pago no se completó. No se activó ningún plan.");
@@ -164,7 +165,20 @@ export default function PlansPage() {
         }
       }
     };
-    void checkPayment();
+    const confirmReturnedPayment = async () => {
+      if (paymentId) {
+        try {
+          await apiFetch(`/plans/payments/${encodeURIComponent(reference)}/confirm`, {
+            method: "POST",
+            body: JSON.stringify({ paymentId }),
+          });
+        } catch {
+          // The signed webhook remains the source of truth if return data is incomplete.
+        }
+      }
+      await checkPayment();
+    };
+    void confirmReturnedPayment();
 
     return () => {
       cancelled = true;
