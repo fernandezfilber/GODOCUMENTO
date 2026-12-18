@@ -312,19 +312,25 @@ router.post("/payments/reconcile-pending", requireAuth, asyncRoute(async (req, r
     take: 10,
     select: { externalReference: true },
   });
-  const paymentStatuses: Array<{ status: string | null }> = [];
+  const paymentStatuses: Array<{
+    status: string | null;
+    providerFound: boolean;
+    providerStatus?: string;
+    providerAmount?: number;
+    providerCurrency?: string;
+  }> = [];
 
   for (const payment of pendingPayments) {
     const providerPayment = await findMercadoPagoPaymentByReference(
       payment.externalReference
     );
     if (!providerPayment) {
-      paymentStatuses.push({ status: "PENDING" });
+      paymentStatuses.push({ status: "PENDING", providerFound: false });
       continue;
     }
 
     if (providerPayment.external_reference !== payment.externalReference) {
-      paymentStatuses.push({ status: "PENDING" });
+      paymentStatuses.push({ status: "PENDING", providerFound: false });
       continue;
     }
 
@@ -332,7 +338,13 @@ router.post("/payments/reconcile-pending", requireAuth, asyncRoute(async (req, r
       ipAddress: req.device!.ipAddress,
       userAgent: req.device!.userAgent,
     });
-    paymentStatuses.push({ status });
+    paymentStatuses.push({
+      status,
+      providerFound: true,
+      providerStatus: providerPayment.status,
+      providerAmount: providerPayment.transaction_amount,
+      providerCurrency: providerPayment.currency_id,
+    });
   }
 
   res.json({ payments: paymentStatuses });

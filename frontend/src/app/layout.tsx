@@ -12,6 +12,10 @@ export const metadata: Metadata = {
   description:
     "Crea contratos de servicios, registra firmas electrónicas simples y gestiona documentos PDF online desde Perú.",
   applicationName: "goDocumento",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: ["/icon.svg"],
+  },
   alternates: {
     canonical: "/",
   },

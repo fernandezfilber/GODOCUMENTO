@@ -122,9 +122,10 @@ export default function PlansPage() {
       window.sessionStorage.getItem(PENDING_PAYMENT_REFERENCE_KEY);
     const paymentId = params.get("payment_id") || params.get("collection_id");
 
-    if (checkoutResult === "failure") {
-      window.sessionStorage.removeItem(PENDING_PAYMENT_REFERENCE_KEY);
-      setMessage("El pago no se completó. No se activó ningún plan.");
+    if (checkoutResult === "failure" && !reference) {
+      setMessage(
+        "Mercado Pago indicó que el pago no se completó. Si ves un cargo en tu cuenta, verifica el pago antes de intentar pagar otra vez."
+      );
       return;
     }
     if (checkoutResult !== "success" && checkoutResult !== "pending" && !reference) return;
@@ -222,7 +223,15 @@ export default function PlansPage() {
     setVerifyingPayment(true);
     setError(null);
     try {
-      const result = await apiFetch<{ payments: Array<{ status: string | null }> }>(
+      const result = await apiFetch<{
+        payments: Array<{
+          status: string | null;
+          providerFound: boolean;
+          providerStatus?: string;
+          providerAmount?: number;
+          providerCurrency?: string;
+        }>;
+      }>(
         "/plans/payments/reconcile-pending",
         { method: "POST", body: JSON.stringify({}) }
       );
@@ -230,9 +239,23 @@ export default function PlansPage() {
       if (result.payments.some((payment) => payment.status === "APPROVED")) {
         setMessage("Pago confirmado y plan actualizado correctamente.");
       } else {
-        setMessage(
-          "Aún no encontramos un pago aprobado asociado a tu cuenta. Si acabas de pagar, espera un minuto y vuelve a verificar; no pagues otra vez."
-        );
+        const providerPayment = result.payments.find((payment) => payment.providerFound);
+        if (!providerPayment) {
+          setMessage(
+            "No encontramos el pago en la cuenta de Mercado Pago vinculada a esta app. Revisa que el Access Token de producción pertenezca a la misma cuenta receptora del cobro."
+          );
+        } else if (
+          providerPayment.providerStatus === "approved" &&
+          providerPayment.status === "REJECTED"
+        ) {
+          setMessage(
+            `Mercado Pago reporta S/ ${providerPayment.providerAmount?.toFixed(2)} ${providerPayment.providerCurrency}, pero los datos no coinciden con la compra. No pagues otra vez; contacta soporte para revisar este pago.`
+          );
+        } else {
+          setMessage(
+            `Mercado Pago reporta el estado "${providerPayment.providerStatus}". El plan solo se activa cuando el pago esté aprobado.`
+          );
+        }
       }
     } catch (err) {
       setError(

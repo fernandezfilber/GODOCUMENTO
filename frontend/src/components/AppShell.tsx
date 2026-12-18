@@ -1,13 +1,13 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   BarChart3,
   Building2,
   Crown,
-  FileCheck2,
   FilePlus2,
   FileText,
   FolderOpen,
@@ -72,15 +72,16 @@ const SIDEBAR_GROUPS = [
 
 export function BrandLogo({ compact = false }: { compact?: boolean }) {
   return (
-    <Link href="/" className="inline-flex items-center gap-2.5">
-      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-700 text-white shadow-sm">
-        <FileCheck2 className="h-5 w-5" />
-      </div>
-      {!compact && (
-        <span className="text-xl font-extrabold tracking-tight text-slate-900">
-          go<span className="text-brand-700">Documento</span>
-        </span>
-      )}
+    <Link href="/" aria-label="goDocumento, inicio" className="inline-flex items-center">
+      <Image
+        src={compact ? "/icon.svg" : "/logo-godocumento.svg"}
+        alt=""
+        aria-hidden="true"
+        width={compact ? 48 : 240}
+        height={compact ? 48 : 52}
+        unoptimized
+        className={compact ? "h-12 w-12" : "h-auto w-60 max-w-full"}
+      />
     </Link>
   );
 }
