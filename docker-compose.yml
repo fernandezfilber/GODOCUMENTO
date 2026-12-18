@@ -7,7 +7,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 4000
-      DATABASE_URL: ${DATABASE_URL:-mysql://${MYSQL_USER:?Set MYSQL_USER in .env}:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql_central:3306/${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}}
+      DATABASE_URL: "${DATABASE_URL:-mysql://${MYSQL_USER:?Set MYSQL_USER in .env}:${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}@mysql_central:3306/${MYSQL_DATABASE:?Set MYSQL_DATABASE in .env}?sslcert=/run/secrets/mysql-ca.pem&sslaccept=strict}"
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}@redis_central:6379
       FRONTEND_URL: https://${FRONTEND_DOMAIN:-godocumento.es}
       JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
@@ -25,6 +25,12 @@ services:
       - "4000"
     volumes:
       - backend_storage:/app/storage
+      - type: bind
+        source: ./mysql-ca.pem
+        target: /run/secrets/mysql-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
     labels:
       - traefik.enable=true
       - traefik.docker.network=shared-infra

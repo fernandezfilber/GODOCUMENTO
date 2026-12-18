@@ -28,7 +28,7 @@ Plataforma SaaS mobile-first (navegación inferior en móviles + menú lateral e
 
 Este proyecto tiene un solo archivo Compose. No declara ni crea servicios `mysql` o `redis`: se conecta a `mysql_central` y `redis_central`, que deben estar activos en la red Docker externa `shared-infra`. Traefik también debe estar conectado a esa red y tener el entrypoint `websecure` y el resolver TLS indicado en `.env`.
 
-1. En el servidor, copia `.env.example` a `.env` y completa los valores. `MYSQL_USER`, `MYSQL_PASSWORD` y `MYSQL_DATABASE` son los de la base existente; `REDIS_PASSWORD` debe coincidir con el Redis existente. No uses la contraseña root de MySQL. Si la contraseña MySQL contiene caracteres reservados en una URL, define `DATABASE_URL` con la contraseña codificada. Genera secretos exclusivos para JWT, cookie de dispositivo y `PASSWORD_PEPPER`.
+1. En el servidor, copia `.env.example` a `.env` y completa los valores. `MYSQL_USER`, `MYSQL_PASSWORD` y `MYSQL_DATABASE` son los de la base existente; `REDIS_PASSWORD` debe coincidir con el Redis existente. No uses la contraseña root de MySQL. Si la contraseña MySQL contiene caracteres reservados en una URL, define `DATABASE_URL` con la contraseña codificada y los parámetros `sslcert=/run/secrets/mysql-ca.pem&sslaccept=strict`. Genera secretos exclusivos para JWT, cookie de dispositivo y `PASSWORD_PEPPER`.
 2. Verifica que `godocumento.es` y `api.godocumento.es` apunten al servidor. En Google Cloud, registra `https://godocumento.es` y `https://api.godocumento.es/api/auth/google/callback`.
 3. Revisa antes qué servicios va a iniciar Compose:
 
@@ -42,7 +42,7 @@ Este proyecto tiene un solo archivo Compose. No declara ni crea servicios `mysql
    docker compose up -d --build
    ```
 
-**Flujo:** Traefik recibe HTTPS y envía `godocumento.es` al frontend (puerto interno 3000) y `api.godocumento.es` al backend (puerto interno 4000). El backend llega a MySQL y Redis por los nombres `mysql_central` y `redis_central` dentro de `shared-infra`. No se publican puertos de MySQL ni Redis ni se crean volúmenes para ellos. Al iniciar, el backend ejecuta `prisma db push` y la carga inicial sobre la base existente.
+**Flujo:** Traefik recibe HTTPS y envía `godocumento.es` al frontend (puerto interno 3000) y `api.godocumento.es` al backend (puerto interno 4000). El backend llega a MySQL y Redis por los nombres `mysql_central` y `redis_central` dentro de `shared-infra`. El certificado CA público de MySQL debe estar en `mysql-ca.pem` en el servidor; Compose lo monta de solo lectura y Prisma verifica la cadena TLS (`sslaccept=strict`). El archivo se ignora en Git. No se publican puertos de MySQL ni Redis ni se crean volúmenes para ellos. Al iniciar, el backend ejecuta `prisma db push` y la carga inicial sobre la base existente.
 
 ## Inicio de sesión y verificación con Google
 
