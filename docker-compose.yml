@@ -37,7 +37,7 @@ services:
       - "traefik.http.routers.godocumento-api.rule=Host(`${API_DOMAIN:-api.godocumento.es}`)"
       - traefik.http.routers.godocumento-api.entrypoints=websecure
       - traefik.http.routers.godocumento-api.tls=true
-      - "traefik.http.routers.godocumento-api.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.godocumento-api.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
       - traefik.http.services.godocumento-api.loadbalancer.server.port=4000
     networks:
       - shared-infra
@@ -65,7 +65,7 @@ services:
       - "traefik.http.routers.godocumento-frontend.rule=Host(`${FRONTEND_DOMAIN:-godocumento.es}`)"
       - traefik.http.routers.godocumento-frontend.entrypoints=websecure
       - traefik.http.routers.godocumento-frontend.tls=true
-      - "traefik.http.routers.godocumento-frontend.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-letsencrypt}"
+      - "traefik.http.routers.godocumento-frontend.tls.certresolver=${TRAEFIK_CERT_RESOLVER:-myresolver}"
       - traefik.http.services.godocumento-frontend.loadbalancer.server.port=3000
     networks:
       - shared-infra

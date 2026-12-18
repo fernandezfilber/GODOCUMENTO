@@ -26,7 +26,7 @@ Plataforma SaaS mobile-first (navegación inferior en móviles + menú lateral e
 
 ## Producción: cómo desplegar y cómo funciona
 
-Este proyecto tiene un solo archivo Compose. No declara ni crea servicios `mysql` o `redis`: se conecta a `mysql_central` y `redis_central`, que deben estar activos en la red Docker externa `shared-infra`. Traefik también debe estar conectado a esa red y tener el entrypoint `websecure` y el resolver TLS indicado en `.env`.
+Este proyecto tiene un solo archivo Compose. No declara ni crea servicios `mysql` o `redis`: se conecta a `mysql_central` y `redis_central`, que deben estar activos en la red Docker externa `shared-infra`. Traefik también debe estar conectado a esa red, tener el entrypoint `websecure` y usar el resolver TLS `myresolver` (o el valor definido en `.env`).
 
 1. En el servidor, copia `.env.example` a `.env` y completa los valores. `MYSQL_USER`, `MYSQL_PASSWORD` y `MYSQL_DATABASE` son los de la base existente; `REDIS_PASSWORD` debe coincidir con el Redis existente. No uses la contraseña root de MySQL. Si la contraseña MySQL contiene caracteres reservados en una URL, define `DATABASE_URL` con la contraseña codificada y los parámetros `sslcert=/run/secrets/mysql-ca.pem&sslaccept=strict`. Genera secretos exclusivos para JWT, cookie de dispositivo y `PASSWORD_PEPPER`.
 2. Verifica que `godocumento.es` y `api.godocumento.es` apunten al servidor. En Google Cloud, registra `https://godocumento.es` y `https://api.godocumento.es/api/auth/google/callback`.
